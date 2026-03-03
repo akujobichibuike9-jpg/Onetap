@@ -19,7 +19,12 @@ import Profile from './pages/Profile';
 import Admin from './pages/Admin';
 import Privacy from './pages/Privacy';
 import FundWallet from './pages/FundWallet';
-
+import Education from './pages/Education';
+import GiftCards from './pages/GiftCards';
+import InternationalTopup from './pages/InternationalTopup';
+import Betting from './pages/Betting';
+import CBT from './pages/CBT';
+import StudyHub from './pages/StudyHub';
 /* =======================
    Constants & Helpers
 ======================= */
@@ -224,6 +229,13 @@ export default function App() {
           <Route path="/fund-wallet" element={<ProtectedRoute><FundWallet /></ProtectedRoute>} />
           <Route path="/history" element={<ProtectedRoute><History /></ProtectedRoute>} />
           <Route path="/profile" element={<ProtectedRoute><Profile /></ProtectedRoute>} />
+          <Route path="/education" element={<ProtectedRoute><Education /></ProtectedRoute>} />
+          <Route path="/giftcards" element={<ProtectedRoute><GiftCards /></ProtectedRoute>} />
+          <Route path="/international" element={<ProtectedRoute><InternationalTopup /></ProtectedRoute>} />
+          <Route path="/betting" element={<ProtectedRoute><Betting /></ProtectedRoute>} />
+          <Route path="/cbt" element={<ProtectedRoute><CBT /></ProtectedRoute>} />
+          <Route path="/studyhub" element={<StudyHub />} />
+
           
           {/* Catch-all - redirect to welcome */}
           <Route path="*" element={<Navigate to="/" replace />} />

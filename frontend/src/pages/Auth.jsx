@@ -1,7 +1,7 @@
 import { useState, useEffect } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
 import { C, useUser, OneTapLogo } from '../App';
-import { Mail, Lock, User, Phone, Eye, EyeOff, ArrowLeft, CheckCircle, KeyRound, ShieldCheck } from 'lucide-react';
+import { Mail, Lock, User, Phone, Eye, EyeOff, ArrowLeft, CheckCircle, KeyRound } from 'lucide-react';
 import api from '../api';
 
 // Liquid Glass Styles
@@ -15,13 +15,6 @@ const liquidGlassStyles = `
     0%, 100% { filter: drop-shadow(0 0 20px rgba(138, 92, 246, 0.4)) drop-shadow(0 0 40px rgba(6, 182, 212, 0.2)); }
     50% { filter: drop-shadow(0 0 30px rgba(138, 92, 246, 0.6)) drop-shadow(0 0 60px rgba(6, 182, 212, 0.4)); }
   }
-  
-  @keyframes logo-float {
-    0%, 100% { transform: translateY(0px); }
-    50% { transform: translateY(-8px); }
-  }
-  
-  .logo-animated { animation: logo-glow 3s ease-in-out infinite, logo-float 4s ease-in-out infinite; }
   
   .liquid-glass {
     background: linear-gradient(135deg, rgba(255, 255, 255, 0.08) 0%, rgba(255, 255, 255, 0.03) 50%, rgba(255, 255, 255, 0.08) 100%);
@@ -93,13 +86,6 @@ const liquidGlassStyles = `
     background: radial-gradient(circle, rgba(6, 182, 212, 0.2) 0%, transparent 70%);
     filter: blur(60px);
   }
-  
-  .cac-badge-glass {
-    background: rgba(16, 185, 129, 0.1);
-    backdrop-filter: blur(10px);
-    -webkit-backdrop-filter: blur(10px);
-    border: 1px solid rgba(16, 185, 129, 0.25);
-  }
 `;
 
 // Input style - defined outside component
@@ -121,7 +107,7 @@ export default function Auth() {
   const navigate = useNavigate();
   const location = useLocation();
   const { setUser } = useUser();
-  const [screen, setScreen] = useState('welcome');
+  const [screen, setScreen] = useState('login'); // Default to login
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
@@ -273,36 +259,6 @@ export default function Auth() {
   const errorStyle = { padding: 14, borderRadius: 14, background: 'rgba(239, 68, 68, 0.1)', border: '1px solid rgba(239, 68, 68, 0.3)', color: '#EF4444', marginBottom: 20, fontSize: 14 };
   const successStyle = { padding: 14, borderRadius: 14, background: 'rgba(16, 185, 129, 0.1)', border: '1px solid rgba(16, 185, 129, 0.3)', color: '#10B981', marginBottom: 20, fontSize: 14 };
 
-  // WELCOME SCREEN
-  if (screen === 'welcome') return (
-    <div style={{ minHeight: '100vh', background: C.bg, position: 'relative', overflow: 'hidden' }}>
-      <div className="liquid-orb liquid-orb-1" />
-      <div className="liquid-orb liquid-orb-2" />
-      <div style={{ minHeight: '100vh', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', padding: 24, position: 'relative', zIndex: 1 }}>
-        <div className="cac-badge-glass" style={{ position: 'absolute', top: 20, left: 20, display: 'flex', alignItems: 'center', gap: 10, padding: '10px 14px', borderRadius: 14 }}>
-          <ShieldCheck size={20} color={C.success} />
-          <div>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-              <span style={{ color: C.success, fontWeight: 700, fontSize: 11 }}>CAC APPROVED</span>
-              <span style={{ background: C.success, color: '#fff', fontSize: 8, padding: '2px 6px', borderRadius: 4, fontWeight: 700 }}>✓</span>
-            </div>
-            <span style={{ color: C.textSec, fontSize: 10 }}>RC:9306790 </span>
-          </div>
-        </div>
-        <div className="logo-animated"><OneTapLogo size={100} /></div>
-        <h1 style={{ fontSize: 48, fontWeight: 800, color: C.text, marginTop: 24, letterSpacing: 3 }}>OneTap</h1>
-        <p style={{ color: C.textMuted, fontSize: 14, letterSpacing: 4, textTransform: 'uppercase', marginBottom: 40 }}>by Chivera</p>
-        <div className="liquid-glass" style={{ padding: 32, borderRadius: 24, maxWidth: 360, width: '100%', textAlign: 'center' }}>
-          <p style={{ color: C.textSec, fontSize: 16, marginBottom: 32, lineHeight: 1.7 }}>Buy airtime, data, pay bills & verify KYC all in one place</p>
-          <button onClick={() => setScreen('login')} className="liquid-glass-btn" style={btnStyle}>Get Started</button>
-          <p style={{ color: C.textMuted, fontSize: 14, marginTop: 16 }}>
-            New here? <button onClick={() => setScreen('signup')} style={{ background: 'none', border: 'none', color: C.primary, fontWeight: 600, cursor: 'pointer' }}>Create Account</button>
-          </p>
-        </div>
-      </div>
-    </div>
-  );
-
   // LOGIN SCREEN
   if (screen === 'login') return (
     <div style={{ minHeight: '100vh', background: C.bg, position: 'relative', overflow: 'hidden' }}>
@@ -310,7 +266,7 @@ export default function Auth() {
       <div className="liquid-orb liquid-orb-2" />
       <div style={{ minHeight: '100vh', padding: 24, position: 'relative', zIndex: 1 }}>
         <div style={{ maxWidth: 420, margin: '0 auto', paddingTop: 40 }}>
-          <button onClick={() => { setScreen('welcome'); setError(''); }} style={backBtnStyle}><ArrowLeft size={20} /> Back</button>
+          <button onClick={() => navigate('/')} style={backBtnStyle}><ArrowLeft size={20} /> Back</button>
           <div className="liquid-glass" style={{ padding: 32, borderRadius: 24 }}>
             <div style={{ textAlign: 'center', marginBottom: 32 }}>
               <OneTapLogo size={60} />
@@ -346,7 +302,7 @@ export default function Auth() {
       <div className="liquid-orb liquid-orb-2" />
       <div style={{ minHeight: '100vh', padding: 24, position: 'relative', zIndex: 1 }}>
         <div style={{ maxWidth: 420, margin: '0 auto', paddingTop: 20 }}>
-          <button onClick={() => { setScreen('welcome'); setError(''); }} style={backBtnStyle}><ArrowLeft size={20} /> Back</button>
+          <button onClick={() => setScreen('login')} style={backBtnStyle}><ArrowLeft size={20} /> Back</button>
           <div className="liquid-glass" style={{ padding: 32, borderRadius: 24 }}>
             <div style={{ textAlign: 'center', marginBottom: 28 }}>
               <OneTapLogo size={50} />
