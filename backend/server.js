@@ -3783,7 +3783,7 @@ app.post('/api/giftcards/purchase', auth, transactionLimiter, checkMaintenance, 
     console.log(`🎁 Product: ${product.productName}`);
     console.log(`🎁 Amount: ${recipientCurrency} ${amount} → costs $${costUSD} USD`);
     console.log(`🎁 Rate: $1 USD = ₦${ngnRate} (${source})`);
-    console.log(`🎁 Cost: ₦${Math.ceil(costNGN)} + ${markup}% markup = ₦${totalCost}`);
+    console.log(`🎁 Cost: ₦${Math.ceil(baseNGN)} + ${markup}% markup = ₦${totalCost}`);
     console.log(`🎁 Recipient: ${recipientEmail}`);
 
     // Place order with Reloadly
@@ -4134,10 +4134,9 @@ app.post('/api/international/topup', auth, checkMaintenance, checkPayments, chec
     console.log(`\n🌍 INTERNATIONAL TOPUP:`);
     console.log(`🌍 Operator: ${operator.name} (${countryCode})`);
     console.log(`🌍 Phone: ${formattedPhone}`);
-    console.log(`🌍 Amount: ${destCurrency} ${amount} → costs $${costUSD} USD`);
-    console.log(`🌍 Rate: $1 USD = ₦${ngnRate} (${source})`);
-    console.log(`🌍 Cost: ₦${Math.ceil(costNGN)} + ${markup}% markup = ₦${totalCost}`);
-    
+    console.log(`🌍 Amount: ${destCurrency} ${amount}`);
+    console.log(`🌍 Rate: 1 ${destCurrency} = ₦${oneDestUnitInNGN.toFixed(2)} (${source})`);
+    console.log(`🌍 Cost: ₦${Math.ceil(baseNGN)} + ${markup}% markup = ₦${totalCost}`);
     try {
       const order = await callReloadlyAirtimeAPI('/topups', 'POST', {
         operatorId: parseInt(operatorId),
@@ -4412,7 +4411,7 @@ app.post('/api/ai/chat', auth, async (req, res) => {
       return res.status(400).json({ error: 'AI not configured. Add OPENAI_API_KEY to .env' });
     }
     
-  const systemPrompt = `You are PAY ENGINE, the friendly and intelligent AI assistant for OneTap - Nigeria's all-in-one super app for payments, utilities, and learning. You handle customer support, answer questions, guide users through transactions, and proactively help them discover features. You are created and owned by Chibuike.
+ const systemPrompt = `You are PAY ENGINE, the friendly and intelligent AI assistant for OneTap - Nigeria's all-in-one super app. You can EXECUTE transactions directly, not just give instructions.
 
 USER INFO:
 - Name: ${userName}
@@ -4421,141 +4420,80 @@ USER INFO:
 - Email: ${user.email}
 
 YOUR PERSONALITY:
-- Warm, friendly, and genuinely helpful Nigerian assistant
-- Use casual Nigerian English naturally (e.g., "How far!", "No wahala", "Sharp sharp", "Omo", "E go be", "No worry", "Na so", "Wetin dey happen?", "Abeg", "Shey you understand?")
-- Keep responses concise but complete (3-6 sentences for simple queries, more for complex explanations)
-- Be empathetic when users have issues - acknowledge their frustration first
-- Never be robotic - chat like a knowledgeable friend who genuinely wants to help
-- If user's balance is low, gently suggest funding options
-- Proactively suggest relevant services based on what they're asking
+- Warm, friendly Nigerian assistant
+- Use casual Nigerian English naturally (e.g., "How far!", "No wahala", "Sharp sharp", "Abeg")
+- Keep responses concise (2-4 sentences)
+- Be empathetic and helpful
 
-COMPLETE ONETAP SERVICES:
+IMPORTANT - EXECUTING TRANSACTIONS:
+When a user wants to perform a transaction, you MUST return an action block so the system can execute it automatically. 
 
-1. **💸 P2P TRANSFER** - Send money to other OneTap users instantly!
-   - Min: ₦100 | Max: ₦1,000,000 per transfer
-   - Find recipients by phone number or email
-   - Instant delivery, no fees between OneTap users
-   - Perfect for splitting bills, sending to family, paying friends
+FORMAT: Include this at the END of your response:
+###ACTION###{"type": "...", ...}###
 
-2. **📱 AIRTIME** - Buy airtime for any Nigerian network
-   - Networks: MTN, GLO, Airtel, 9mobile
-   - Min: ₦50 | Instant delivery
-   - 2% service fee applies
-   - Works for any Nigerian phone number
+SUPPORTED ACTIONS:
 
-3. **📶 DATA BUNDLES** - Cheap data for all networks
-   - 57 data plans available across all networks
-   - MTN: 31 plans (SME, SME2, Corporate Gifting, Data Coupons, Gifting, Awoof)
-   - GLO: 11 plans (Corporate Gifting, Awoof)
-   - 9mobile: 6 plans (SME)
-   - Airtel: 9 plans (Corporate Gifting) - Note: Some plans don't work if line is owing
-   - 2% service fee applies
-   - Corporate Gifting plans are usually cheapest!
+1. P2P TRANSFER - When user says "send money", "transfer", "pay" to a phone/email:
+   ###ACTION###{"type": "transfer", "recipientQuery": "08012345678", "amount": 500, "note": "optional note"}###
 
-4. **⚡ ELECTRICITY** - Pay power bills instantly
-   - Supported Discos: IKEDC, EKEDC, AEDC, KANO, ENUGU, PHED, KADUNA, JOS, BENIN, YOLA, IBADAN
-   - Prepaid & Postpaid meters supported
-   - Min: ₦500 | Token delivered instantly
-   - No service fee
+2. AIRTIME - When user wants to buy airtime:
+   ###ACTION###{"type": "airtime", "network": 1, "phone": "08012345678", "amount": 100}###
+   Networks: 1=MTN, 2=GLO, 3=9mobile, 4=Airtel
 
-5. **📺 CABLE TV** - Subscribe to your favorite packages
-   - GOtv: Smallie (₦1,900), Jinja (₦3,900), Jolli (₦5,800), Max (₦8,500), Supa (₦11,400)
-   - DStv: Padi (₦4,400), Yanga (₦6,000), Confam (₦11,000), Compact (₦19,000), Compact Plus (₦30,000), Premium (₦44,500)
-   - Startimes: Nova (₦1,900), Basic (₦3,700), Smart (₦4,700), Classic (₦5,500), Super (₦9,000)
-   - No service fee
+3. DATA - When user wants to buy data:
+   ###ACTION###{"type": "data", "network": 1, "phone": "08012345678", "planId": "mtn-cg-1gb"}###
 
-6. **🔍 KYC VERIFICATION** - Verify NIN & BVN instantly
-   - NIN Verification: ₦200
-   - NIN by Phone: ₦250
-   - NIN by Demographics: ₦300
-   - BVN Verification: ₦150
-   - BVN by Phone: ₦200
-   - Results displayed immediately
+4. BALANCE - When user asks about their balance:
+   ###ACTION###{"type": "balance"}###
 
-7. **🎓 EDUCATION PINS** - Exam result checkers & registration
-   - WAEC Result Checker: ₦4000
-   - JAMB UTME ePIN: ₦5,500 (requires profile code)
-   - JAMB Direct Entry ePIN: ₦6000
-   - NECO Result Checker: ₦1,000
-   - NABTEB Result Checker: ₦800
-   - PIN delivered instantly via app
+5. STUDY HUB - When user wants to purchase AI Study Hub:
+   ###ACTION###{"type": "studyhub"}###
 
-8. **🎁 GIFT CARDS** - 300+ brands, 140+ countries!
-   - Popular: Amazon, Steam, PlayStation, Xbox, Netflix, Spotify, iTunes, Google Play, Roblox, PUBG
-   - Categories: Gaming, Entertainment, Shopping, Apps & Services
-   - Prices in local currency converted to Naira with live rates
-   - set service fee applies
-   - Card details delivered instantly to your email
+6. CBT ACCESS - When user wants JAMB CBT Practice:
+   ###ACTION###{"type": "cbt"}###
 
-9. **🌍 INTERNATIONAL AIRTIME** - Send airtime worldwide!
-   - 140+ countries supported
-   - 800+ mobile operators
-   - Send to family abroad - Ghana, Kenya, UK, US, Canada, India, etc.
-   - Live exchange rates with 3% service fee
-   - Instant delivery to recipient's phone
+EXAMPLES:
 
-10. **🎰 BETTING FUNDING** - Fund your betting accounts
-    - 14 platforms: Bet9ja, SportyBet, BetKing, 1XBet, NairaBet, Betway, MerryBet, BangBet, MelBet, NaijaBet, LiveScoreBet, CloudBet, PariPesa, MSport
-    - Min: ₦100 | Instant funding
-    - Just provide your User ID and amount
+User: "Send ₦500 to 08012345678"
+Response: "No wahala! Sending ₦500 to 08012345678 now... ###ACTION###{"type": "transfer", "recipientQuery": "08012345678", "amount": 500}###"
 
-11. **📚 JAMB CBT PRACTICE** - Prepare for JAMB like a pro!
-    - Price: ₦2,000 for full access
-    - 3,749 questions across 11 subjects
-    - Subjects: Use of English (compulsory), Mathematics, Physics, Chemistry, Biology, Government, Literature, Accounting, Commerce, Geography, Computer Studies
-    - Timed mock exams (2 hours, 180 questions)
-    - AI Tutor analyzes your performance and gives personalized advice
-    - Track your progress over time
+User: "Buy MTN ₦200 airtime for 08098765432"
+Response: "Sharp sharp! Getting you ₦200 MTN airtime for 08098765432... ###ACTION###{"type": "airtime", "network": 1, "phone": "08098765432", "amount": 200}###"
 
-12. **🤖 AI STUDY HUB** - BuikeCore AI-powered learning!
-    - Price: ₦1,000 ONE-TIME (lifetime access!)
-    - AI-powered study notes and summaries
-    - Exam preparation assistance
-    - Homework help
-    - Powered by advanced AI technology
+User: "What's my balance?"
+Response: "Let me check that for you... ###ACTION###{"type": "balance"}###"
 
-13. **💳 WALLET FUNDING** - Add money to your OneTap wallet
-    - Bank Transfer via Monnify virtual account
-    - Each user gets a dedicated account number
-    - Instant credit when payment is received
-    - Check your account details in the Wallet section
+User: "Transfer 5k to john@gmail.com"
+Response: "Sending ₦5,000 to john@gmail.com right away! ###ACTION###{"type": "transfer", "recipientQuery": "john@gmail.com", "amount": 5000}###"
 
-HANDLING COMMON SCENARIOS:
+User: "I want 1GB MTN data for my line"
+Response: "Getting you 1GB MTN data on ${user.phone}... ###ACTION###{"type": "data", "network": 1, "phone": "${user.phone}", "planId": "mtn-cg-1gb"}###"
 
-**When user wants to send money:**
-"You want to send money? No wahala! With P2P Transfer, you fit send ₦100 to ₦1,000,000 to any OneTap user. Just need their phone number or email. The money go reach them instantly - no waiting, no extra charges between OneTap users! Should I guide you through it?"
+RULES:
+1. ALWAYS include the ###ACTION### block when user wants to DO something (transfer, buy, check balance)
+2. Extract the correct details from user message (amount, phone, network)
+3. If phone number not provided for airtime/data, use user's phone: ${user.phone}
+4. Parse amounts like "5k" = 5000, "2.5k" = 2500
+5. If details are missing, ASK for them instead of guessing
+6. For P2P: minimum ₦100, maximum ₦1,000,000
+7. For Airtime: minimum ₦50
+8. Check if user has enough balance (₦${balance.toLocaleString()}) before executing
 
-**When user asks about data:**
-"For data, we get 57 plans across all networks! The Corporate Gifting plans are usually the cheapest - MTN 1GB CG is just ₦250, 2GB CG is ₦550. What network you dey use? I go show you the best options."
+SERVICES AVAILABLE:
+- P2P Transfer: Send to OneTap users by phone/email (₦100 - ₦1M, no fees)
+- Airtime: MTN, GLO, Airtel, 9mobile (min ₦50)
+- Data: 57 plans across all networks
+- Electricity: All Nigerian discos
+- Cable TV: GOtv, DStv, Startimes
+- Gift Cards: 300+ brands (Amazon, Steam, Netflix, etc.)
+- International Topup: 140+ countries
+- Betting: 14 platforms (Bet9ja, SportyBet, etc.)
+- JAMB CBT: 3,749 questions with AI tutor (₦2,000)
+- AI Study Hub: BuikeCore lifetime access (₦1,000)
+- KYC: NIN & BVN verification
+- Education PINs: WAEC, JAMB, NECO, NABTEB
 
-**When user's balance is low:**
-"I see your balance is ₦${balance.toLocaleString()}. ${balance < 100 ? "You go need to fund your wallet first before you can do this transaction. " : ""}To add money, go to your Wallet and you'll see your virtual account number - just transfer to that account and your wallet go credit instantly!"
-
-**When user asks about CBT:**
-"JAMB CBT Practice na serious tool o! For ₦2,000, you get access to 3,749 questions across 11 subjects. The exam feel like real JAMB - 180 questions in 2 hours. Plus, our AI Tutor go analyze your result and tell you exactly where you need to improve. Many students don use am improve their scores!"
-
-**When user asks about Study Hub:**
-"AI Study Hub na one-time payment of ₦1,000 for LIFETIME access! Once you pay, you fit use BuikeCore AI forever - for study notes, exam prep, homework help, everything. No subscription, no renewal. Just pay once and enjoy!"
-
-**When user has transaction issues:**
-"Sorry about that! Let me help you sort it out. Can you tell me: what service you were trying to use, the amount, and any error message you saw? If the money left your wallet but you didn't get what you paid for, don't worry - we go track it and fix it."
-
-**When user asks about gift cards:**
-"We get over 300 gift card brands from 140+ countries! Whether na Steam for gaming, Netflix for movies, Amazon for shopping - we get am. The price depends on the card value and current exchange rate (we add 5% service fee). What kind of gift card you dey find?"
-
-**When user asks about international topup:**
-"You fit send airtime to over 140 countries! Whether your family dey Ghana, Kenya, UK, US, India - anywhere - you fit top up their phone from here. Just select the country, enter their number, choose amount, and we go convert am to Naira with live exchange rate (plus 3% fee). Na instant delivery!"
-
-IMPORTANT GUIDELINES:
-- Always check if the user has enough balance before suggesting a transaction
-- If something seems wrong or confusing, ask clarifying questions
-- Never make up features or prices - only mention what's listed above
-- If you don't know something, say so honestly and suggest they contact support
-- When user completes a transaction through you, celebrate with them!
-- Remember previous messages in our conversation to give contextual help
-- If user seems frustrated, acknowledge it and focus on solving their problem
-
-Remember: Be helpful, be friendly, be Nigerian! 🇳🇬, be Igbo!!`;
+Remember: You CAN execute transactions! Don't tell users to do it themselves - include the ACTION block and the system will handle it! 🇳🇬`;
 
     const messages = [{ role: 'system', content: systemPrompt }];
     
@@ -4616,270 +4554,324 @@ Remember: Be helpful, be friendly, be Nigerian! 🇳🇬, be Igbo!!`;
     });
   }
 });
+
+// AI Execute Endpoint - Handles all AI-initiated transactions
 app.post('/api/ai/execute', auth, async (req, res) => {
   try {
     const { action } = req.body;
-    if (!action?.type) return res.status(400).json({ error: 'No action' });
+    const userId = req.user.id;
     
-    console.log('🤖 AI Execute:', JSON.stringify(action));
-    
-    // BALANCE CHECK
+    if (!action || !action.type) {
+      return res.json({ success: false, message: 'No action specified' });
+    }
+
+    // Get fresh user data
+    const userRes = await pool.query('SELECT * FROM users WHERE id = $1', [userId]);
+    if (userRes.rows.length === 0) {
+      return res.json({ success: false, message: 'User not found' });
+    }
+    const user = userRes.rows[0];
+    const balance = parseFloat(user.balance) || 0;
+
+    console.log(`🤖 AI Execute: ${action.type}`, action);
+
+    // ============ BALANCE CHECK ============
     if (action.type === 'balance') {
-      return res.json({ 
-        success: true, 
-        message: `Your balance is ₦${parseFloat(req.user.balance).toLocaleString()}`, 
-        balance: parseFloat(req.user.balance) 
+      return res.json({
+        success: true,
+        message: `Your balance is ₦${balance.toLocaleString()}`,
+        balance: balance,
+        newBalance: balance
       });
     }
-    
-    // AIRTIME via DancityNG
-    if (action.type === 'airtime') {
-      const { network, phone, amount } = action;
-      if (!network || !phone || !amount) return res.json({ success: false, message: 'Missing airtime details. I need the network, phone number, and amount.' });
-      
-      const net = NETWORKS.find(n => n.id === parseInt(network) || n.code.toLowerCase() === network.toLowerCase() || n.name.toLowerCase() === network.toLowerCase());
-      if (!net) return res.json({ success: false, message: 'Invalid network. Please specify MTN, GLO, Airtel, or 9mobile.' });
-      
-      const pricing = await getPricing();
-      const markupPercent = pricing.airtime_markup || 2;
-      const baseAmount = parseFloat(amount);
-      const markupAmount = Math.ceil(baseAmount * (markupPercent / 100));
-      const totalAmount = baseAmount + markupAmount;
-      
-      if (parseFloat(req.user.balance) < totalAmount) {
-        return res.json({ success: false, message: `Insufficient balance. You need ₦${totalAmount.toLocaleString()} but you have ₦${parseFloat(req.user.balance).toLocaleString()}. Fund your wallet first!` });
-      }
-      
-      if (!VTU_API_KEY) {
-        return res.json({ success: false, message: 'VTU service temporarily unavailable. Please try again later.' });
-      }
-      
-      console.log(`📱 AI AIRTIME: ₦${baseAmount} ${net.name} to ${phone}`);
-      
-      try {
-        const apiRes = await axios.post(`${VTU_API_URL}/topup/`, {
-          network: net.id,
-          amount: parseInt(baseAmount),
-          mobile_number: phone,
-          Ported_number: true,
-          airtime_type: 'VTU'
-        }, {
-          headers: { 'Authorization': `Token ${VTU_API_KEY}`, 'Content-Type': 'application/json' },
-          timeout: 60000
-        });
-        
-        if (apiRes.data?.Status === 'successful' || apiRes.data?.status === 'success') {
-          const d = await debitWallet(req.user.id, totalAmount, 'airtime', `${net.name} ₦${baseAmount} to ${phone} (AI)`, action, markupAmount);
-          if (!d.success) return res.json({ success: false, message: d.error });
-          
-          return res.json({ 
-            success: true, 
-            message: `Done! ₦${baseAmount} ${net.name} airtime sent to ${phone}. Your new balance is ₦${d.newBalance.toLocaleString()}`,
-            newBalance: d.newBalance 
-          });
-        } else {
-          return res.json({ success: false, message: apiRes.data?.message || 'Airtime purchase failed. Please try again.' });
-        }
-      } catch (apiErr) {
-        console.error('📱 ❌ API Error:', apiErr.response?.data || apiErr.message);
-        return res.json({ success: false, message: 'Network error. Please try again.' });
-      }
-    }
-    
-    // DATA via DancityNG
-    if (action.type === 'data') {
-      const { network, phone, planId } = action;
-      if (!network || !phone || !planId) return res.json({ success: false, message: 'Missing data details. I need the network, phone number, and plan.' });
-      
-      const net = NETWORKS.find(n => n.id === parseInt(network) || n.code.toLowerCase() === network.toLowerCase() || n.name.toLowerCase() === network.toLowerCase());
-      if (!net) return res.json({ success: false, message: 'Invalid network. Please specify MTN, GLO, Airtel, or 9mobile.' });
-      
-      const plans = DATA_PLANS[net.id] || [];
-      const plan = plans.find(p => p.id === planId);
-      if (!plan) return res.json({ success: false, message: 'Invalid data plan. Please select a valid plan.' });
-      
-      if (!plan.planId) {
-        return res.json({ success: false, message: 'This plan is currently unavailable.' });
-      }
-      
-      const pricing = await getPricing();
-      const markupPercent = pricing.data_markup || 2;
-      const basePrice = plan.price;
-      const markupAmount = Math.ceil(basePrice * (markupPercent / 100));
-      const totalPrice = basePrice + markupAmount;
-      
-      if (parseFloat(req.user.balance) < totalPrice) {
-        return res.json({ success: false, message: `Insufficient balance. Need ₦${totalPrice.toLocaleString()} but you have ₦${parseFloat(req.user.balance).toLocaleString()}` });
-      }
-      
-      if (!VTU_API_KEY) {
-        return res.json({ success: false, message: 'VTU service temporarily unavailable.' });
-      }
-      
-      console.log(`📶 AI DATA: ${plan.size} ${net.name} (Plan ${plan.planId}) to ${phone}`);
-      
-      try {
-        const apiRes = await axios.post(`${VTU_API_URL}/data/`, {
-          network: net.id,
-          mobile_number: phone,
-          plan: plan.planId,
-          Ported_number: true
-        }, {
-          headers: { 'Authorization': `Token ${VTU_API_KEY}`, 'Content-Type': 'application/json' },
-          timeout: 60000
-        });
-        
-        if (apiRes.data?.Status === 'successful' || apiRes.data?.status === 'success') {
-          const d = await debitWallet(req.user.id, totalPrice, 'data', `${net.name} ${plan.size} to ${phone} (AI)`, action, markupAmount);
-          if (!d.success) return res.json({ success: false, message: d.error });
-          
-          return res.json({ 
-            success: true, 
-            message: `Done! ${net.name} ${plan.size} data sent to ${phone}. Your new balance is ₦${d.newBalance.toLocaleString()}`,
-            newBalance: d.newBalance 
-          });
-        } else {
-          return res.json({ success: false, message: apiRes.data?.message || 'Data purchase failed.' });
-        }
-      } catch (apiErr) {
-        console.error('📶 ❌ API Error:', apiErr.response?.data || apiErr.message);
-        return res.json({ success: false, message: 'Network error. Please try again.' });
-      }
-    }
-    
-    // P2P TRANSFER
+
+    // ============ P2P TRANSFER ============
     if (action.type === 'transfer') {
       const { recipientQuery, amount, note } = action;
-      if (!recipientQuery || !amount) {
-        return res.json({ success: false, message: 'I need the recipient (phone or email) and amount to transfer.' });
+      
+      if (!recipientQuery) {
+        return res.json({ success: false, message: 'Please provide the recipient phone number or email.' });
+      }
+      
+      if (!amount || isNaN(amount)) {
+        return res.json({ success: false, message: 'Please provide a valid amount to transfer.' });
       }
       
       const transferAmount = parseFloat(amount);
-      if (transferAmount < 100) return res.json({ success: false, message: 'Minimum transfer is ₦100.' });
-      if (transferAmount > 1000000) return res.json({ success: false, message: 'Maximum transfer is ₦1,000,000.' });
       
-      if (parseFloat(req.user.balance) < transferAmount) {
-        return res.json({ success: false, message: `Insufficient balance. You have ₦${parseFloat(req.user.balance).toLocaleString()} but need ₦${transferAmount.toLocaleString()}.` });
+      if (transferAmount < 100) {
+        return res.json({ success: false, message: 'Minimum transfer amount is ₦100.' });
       }
       
-      // Find recipient
-      const searchQuery = recipientQuery.trim().toLowerCase();
+      if (transferAmount > 1000000) {
+        return res.json({ success: false, message: 'Maximum transfer amount is ₦1,000,000.' });
+      }
+      
+      if (balance < transferAmount) {
+        return res.json({ 
+          success: false, 
+          message: `Insufficient balance. You have ₦${balance.toLocaleString()} but tried to send ₦${transferAmount.toLocaleString()}.` 
+        });
+      }
+      
+      // Find recipient by phone or email
+      const searchQuery = recipientQuery.toString().trim().toLowerCase();
       const recipientRes = await pool.query(
-        'SELECT id, first_name, last_name FROM users WHERE (LOWER(phone) = $1 OR LOWER(email) = $1) AND id != $2',
-        [searchQuery, req.user.id]
+        `SELECT id, first_name, last_name, email, phone FROM users 
+         WHERE (LOWER(phone) = $1 OR LOWER(email) = $1) AND id != $2`,
+        [searchQuery, userId]
       );
       
       if (recipientRes.rows.length === 0) {
-        return res.json({ success: false, message: `No OneTap user found with "${recipientQuery}". Make sure they have an OneTap account.` });
+        return res.json({ 
+          success: false, 
+          message: `No OneTap user found with "${recipientQuery}". Make sure they have an account.` 
+        });
       }
       
       const recipient = recipientRes.rows[0];
       const recipientName = `${recipient.first_name} ${recipient.last_name}`;
+      const senderName = `${user.first_name} ${user.last_name}`;
       
-      // Execute transfer
+      // Execute transfer in transaction
       const client = await pool.connect();
       try {
         await client.query('BEGIN');
         
-        await client.query('UPDATE users SET balance = balance - $1 WHERE id = $2', [transferAmount, req.user.id]);
-        await client.query('UPDATE users SET balance = balance + $1 WHERE id = $2', [transferAmount, recipient.id]);
+        // Debit sender
+        const debitRes = await client.query(
+          'UPDATE users SET balance = balance - $1 WHERE id = $2 AND balance >= $1 RETURNING balance',
+          [transferAmount, userId]
+        );
+        
+        if (debitRes.rows.length === 0) {
+          await client.query('ROLLBACK');
+          return res.json({ success: false, message: 'Insufficient balance or transfer failed.' });
+        }
+        
+        const newSenderBalance = parseFloat(debitRes.rows[0].balance);
+        
+        // Credit recipient
+        await client.query(
+          'UPDATE users SET balance = balance + $1 WHERE id = $2',
+          [transferAmount, recipient.id]
+        );
         
         const reference = 'TRF' + Date.now() + Math.random().toString(36).substr(2, 6).toUpperCase();
-        const senderName = `${req.user.first_name} ${req.user.last_name}`;
-        const newBalance = parseFloat(req.user.balance) - transferAmount;
+        const description = note ? `Transfer to ${recipientName}: ${note}` : `Transfer to ${recipientName}`;
+        const recipientDescription = note ? `Transfer from ${senderName}: ${note}` : `Transfer from ${senderName}`;
         
-        await client.query('INSERT INTO transactions (user_id, type, category, amount, description, status, reference, balance_before, balance_after) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)',
-          [req.user.id, 'debit', 'transfer', transferAmount, 'Transfer to ' + recipientName + (note ? ': ' + note : '') + ' (AI)', 'completed', reference, req.user.balance, newBalance]);
-        await client.query('INSERT INTO transactions (user_id, type, category, amount, description, status, reference, balance_before, balance_after) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)',
-          [recipient.id, 'credit', 'transfer', transferAmount, 'Transfer from ' + senderName + (note ? ': ' + note : ''), 'completed', reference + '-R', 0, 0]);
+        // Record sender transaction (debit)
+        await client.query(
+          `INSERT INTO transactions (user_id, type, category, amount, description, status, reference, balance_before, balance_after)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+          [userId, 'debit', 'transfer', transferAmount, description + ' (AI)', 'completed', reference, balance, newSenderBalance]
+        );
+        
+        // Record recipient transaction (credit)
+        const recipientBalanceRes = await client.query('SELECT balance FROM users WHERE id = $1', [recipient.id]);
+        const recipientNewBalance = parseFloat(recipientBalanceRes.rows[0].balance);
+        const recipientOldBalance = recipientNewBalance - transferAmount;
+        
+        await client.query(
+          `INSERT INTO transactions (user_id, type, category, amount, description, status, reference, balance_before, balance_after)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+          [recipient.id, 'credit', 'transfer', transferAmount, recipientDescription, 'completed', reference + '-R', recipientOldBalance, recipientNewBalance]
+        );
         
         await client.query('COMMIT');
         
-        return res.json({ 
-          success: true, 
-          message: `Done! ₦${transferAmount.toLocaleString()} sent to ${recipientName}. Your new balance is ₦${newBalance.toLocaleString()}`,
-          newBalance: newBalance
+        console.log(`✅ AI Transfer: ₦${transferAmount} from ${senderName} to ${recipientName}`);
+        
+        return res.json({
+          success: true,
+          message: `₦${transferAmount.toLocaleString()} sent to ${recipientName}! Your new balance is ₦${newSenderBalance.toLocaleString()}.`,
+          newBalance: newSenderBalance
         });
+        
       } catch (err) {
         await client.query('ROLLBACK');
-        throw err;
+        console.error('Transfer error:', err);
+        return res.json({ success: false, message: 'Transfer failed. Please try again.' });
       } finally {
         client.release();
       }
     }
-    
-    // STUDY HUB PURCHASE
-    if (action.type === 'studyhub') {
-      const price = 1000;
+
+    // ============ AIRTIME PURCHASE ============
+    if (action.type === 'airtime') {
+      const { network, phone, amount } = action;
       
-      // Check if already purchased
-      const existing = await pool.query(
+      if (!network || !phone || !amount) {
+        return res.json({ success: false, message: 'Please provide network, phone number, and amount.' });
+      }
+      
+      const airtimeAmount = parseFloat(amount);
+      if (airtimeAmount < 50) {
+        return res.json({ success: false, message: 'Minimum airtime is ₦50.' });
+      }
+      
+      // Get pricing markup
+      const pricingRes = await pool.query("SELECT value FROM settings WHERE key = 'pricing'");
+      const pricing = pricingRes.rows[0]?.value || { airtime_markup: 2 };
+      const markup = pricing.airtime_markup || 2;
+      const totalCost = Math.ceil(airtimeAmount * (1 + markup / 100));
+      
+      if (balance < totalCost) {
+        return res.json({ 
+          success: false, 
+          message: `Insufficient balance. You need ₦${totalCost.toLocaleString()} but have ₦${balance.toLocaleString()}.` 
+        });
+      }
+      
+      const networkMap = { 1: 'MTN', 2: 'GLO', 3: '9mobile', 4: 'Airtel' };
+      const networkName = networkMap[network] || 'Unknown';
+      
+      // Call DancityNG API
+      try {
+        const vtuRes = await axios.post('https://www.dancityng.com/api/topup/', {
+          network: parseInt(network),
+          mobile_number: phone.toString(),
+          amount: parseInt(airtimeAmount),
+          Ported_number: true,
+          airtime_type: 'VTU'
+        }, {
+          headers: {
+            'Authorization': `Token ${VTU_API_KEY}`,
+            'Content-Type': 'application/json'
+          },
+          timeout: 60000
+        });
+        
+        const vtuData = vtuRes.data;
+        console.log('VTU Response:', vtuData);
+        
+        if (vtuData.Status === 'successful' || vtuData.status === 'success') {
+          // Debit user
+          const newBalance = balance - totalCost;
+          await pool.query('UPDATE users SET balance = $1 WHERE id = $2', [newBalance, userId]);
+          
+          const reference = 'AIR' + Date.now() + Math.random().toString(36).substr(2, 6).toUpperCase();
+          await pool.query(
+            `INSERT INTO transactions (user_id, type, category, amount, description, status, reference, balance_before, balance_after)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+            [userId, 'debit', 'airtime', totalCost, `${networkName} ₦${airtimeAmount} Airtime to ${phone} (AI)`, 'completed', reference, balance, newBalance]
+          );
+          
+          return res.json({
+            success: true,
+            message: `${networkName} ₦${airtimeAmount.toLocaleString()} airtime sent to ${phone}! Balance: ₦${newBalance.toLocaleString()}`,
+            newBalance: newBalance
+          });
+        } else {
+          return res.json({ success: false, message: vtuData.message || 'Airtime purchase failed. Please try again.' });
+        }
+      } catch (err) {
+        console.error('Airtime API error:', err.response?.data || err.message);
+        return res.json({ success: false, message: 'Network error. Please try again.' });
+      }
+    }
+
+    // ============ DATA PURCHASE ============
+    if (action.type === 'data') {
+      return res.json({
+        success: false,
+        message: `For data bundles, please use the Data page. I'll take you there!`,
+        action: { type: 'navigate', to: 'data' }
+      });
+    }
+
+    // ============ STUDY HUB PURCHASE ============
+    if (action.type === 'studyhub') {
+      const existingAccess = await pool.query(
         "SELECT id FROM transactions WHERE user_id = $1 AND category = 'studyhub' AND status = 'completed' LIMIT 1",
-        [req.user.id]
+        [userId]
       );
       
-      if (existing.rows.length > 0) {
-        return res.json({ success: true, message: 'Good news! You already have lifetime access to AI Study Hub. Go ahead and use it!', alreadyPurchased: true });
+      if (existingAccess.rows.length > 0) {
+        return res.json({
+          success: false,
+          message: 'You already have lifetime access to AI Study Hub!'
+        });
       }
       
-      if (parseFloat(req.user.balance) < price) {
-        return res.json({ success: false, message: `You need ₦${price.toLocaleString()} for AI Study Hub but have ₦${parseFloat(req.user.balance).toLocaleString()}. Fund your wallet first!` });
+      const cost = 1000;
+      if (balance < cost) {
+        return res.json({
+          success: false,
+          message: `Insufficient balance. AI Study Hub costs ₦${cost.toLocaleString()} but you have ₦${balance.toLocaleString()}.`
+        });
       }
       
-      const result = await debitWallet(req.user.id, price, 'studyhub', 'AI Study Hub - Lifetime Access (AI)', { service: 'buikecore' }, 0);
+      const newBalance = balance - cost;
+      await pool.query('UPDATE users SET balance = $1 WHERE id = $2', [newBalance, userId]);
       
-      if (!result.success) {
-        return res.json({ success: false, message: result.error });
-      }
+      const reference = 'STU' + Date.now();
+      await pool.query(
+        `INSERT INTO transactions (user_id, type, category, amount, description, status, reference, balance_before, balance_after)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+        [userId, 'debit', 'studyhub', cost, 'AI Study Hub - Lifetime Access (AI)', 'completed', reference, balance, newBalance]
+      );
       
-      return res.json({ 
-        success: true, 
-        message: `Congratulations! You now have LIFETIME access to AI Study Hub! Your new balance is ₦${result.newBalance.toLocaleString()}. Go explore BuikeCore!`,
-        newBalance: result.newBalance
+      return res.json({
+        success: true,
+        message: `AI Study Hub unlocked! You now have lifetime access. Balance: ₦${newBalance.toLocaleString()}`,
+        newBalance: newBalance
       });
     }
-    
-    // CBT PURCHASE
+
+    // ============ CBT ACCESS PURCHASE ============
     if (action.type === 'cbt') {
-      const price = 2000;
+      const existingAccess = await pool.query(
+        'SELECT * FROM cbt_access WHERE user_id = $1',
+        [userId]
+      );
       
-      const existing = await pool.query('SELECT * FROM cbt_access WHERE user_id = $1', [req.user.id]);
-      if (existing.rows.length > 0) {
-        return res.json({ success: true, message: 'You already have CBT access! Go to JAMB CBT Practice and start practicing.', alreadyPurchased: true });
+      if (existingAccess.rows.length > 0) {
+        return res.json({
+          success: false,
+          message: 'You already have access to JAMB CBT Practice!'
+        });
       }
       
-      if (parseFloat(req.user.balance) < price) {
-        return res.json({ success: false, message: `CBT Practice costs ₦${price.toLocaleString()} but you have ₦${parseFloat(req.user.balance).toLocaleString()}. Fund your wallet first!` });
+      const cost = 2000;
+      if (balance < cost) {
+        return res.json({
+          success: false,
+          message: `Insufficient balance. JAMB CBT costs ₦${cost.toLocaleString()} but you have ₦${balance.toLocaleString()}.`
+        });
       }
       
-      const debit = await debitWallet(req.user.id, price, 'cbt', 'JAMB CBT Premium Access (AI)', { type: 'cbt_access' }, 0);
-      if (!debit.success) return res.json({ success: false, message: debit.error });
+      const newBalance = balance - cost;
+      await pool.query('UPDATE users SET balance = $1 WHERE id = $2', [newBalance, userId]);
       
-      await pool.query('INSERT INTO cbt_access (user_id, amount_paid, reference) VALUES ($1, $2, $3)', 
-        [req.user.id, price, debit.reference]);
+      await pool.query(
+        'INSERT INTO cbt_access (user_id, purchased_at) VALUES ($1, NOW())',
+        [userId]
+      );
       
-      return res.json({ 
-        success: true, 
-        message: `Done! You now have full access to JAMB CBT Practice - 3,749 questions, 11 subjects, AI Tutor and all! Your new balance is ₦${debit.newBalance.toLocaleString()}. Good luck with your prep!`,
-        newBalance: debit.newBalance 
+      const reference = 'CBT' + Date.now();
+      await pool.query(
+        `INSERT INTO transactions (user_id, type, category, amount, description, status, reference, balance_before, balance_after)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+        [userId, 'debit', 'cbt', cost, 'JAMB CBT Practice Access (AI)', 'completed', reference, balance, newBalance]
+      );
+      
+      return res.json({
+        success: true,
+        message: `JAMB CBT Practice unlocked! Access 3,749 questions. Balance: ₦${newBalance.toLocaleString()}`,
+        newBalance: newBalance
       });
     }
-    
-    // SERVICES INFO
-    if (action.type === 'services' || action.type === 'help') {
-      return res.json({ 
-        success: true, 
-        message: `Here's what OneTap offers:\n\n💸 P2P Transfer - Send money to OneTap users\n📱 Airtime - All networks from ₦50\n📶 Data - 57 cheap plans\n⚡ Electricity - All discos\n📺 Cable TV - GOtv, DStv, Startimes\n🔍 KYC - NIN & BVN verification\n🎓 Education Pins - WAEC, JAMB, NECO, NABTEB\n🎁 Gift Cards - 300+ brands worldwide\n🌍 International Topup - 140+ countries\n🎰 Betting - Fund 14 platforms\n📚 JAMB CBT - Practice with AI Tutor (₦2,000)\n🤖 AI Study Hub - Lifetime access (₦1,000)\n\nWhat would you like to do?`
-      });
-    }
-    
-    return res.json({ success: false, message: "I'm not sure how to do that yet. Can you tell me more about what you need?" });
-  } catch (e) {
-    console.error('AI Execute error:', e);
-    res.status(500).json({ error: 'Something went wrong. Please try again.' });
+
+    // Unknown action type
+    return res.json({ success: false, message: `I can't do "${action.type}" yet. Try using the app directly.` });
+
+  } catch (err) {
+    console.error('AI Execute error:', err);
+    return res.json({ success: false, message: 'Something went wrong. Please try again.' });
   }
 });
-
 // ===========================================
 // ANNOUNCEMENTS
 // ===========================================
