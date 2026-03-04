@@ -1,898 +1,918 @@
-import { useEffect, useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 
-// Animated Logo Component
-const PayEngineLogo = ({ size = 48 }) => (
-  <div style={{
-    width: size,
-    height: size,
-    background: 'linear-gradient(135deg, #8B5CF6 0%, #06B6D4 100%)',
-    borderRadius: size * 0.25,
-    display: 'flex',
-    alignItems: 'center',
-    justifyContent: 'center',
-    boxShadow: '0 8px 32px rgba(139, 92, 246, 0.35)',
-  }}>
-    <svg width={size * 0.55} height={size * 0.55} viewBox="0 0 24 24" fill="none">
-      <path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z" fill="white" stroke="white" strokeWidth="1" strokeLinecap="round" strokeLinejoin="round"/>
-    </svg>
-  </div>
-);
-
-// Feature Card Component
-const FeatureCard = ({ icon, title, desc, delay }) => (
-  <div className="feature-card" style={{ animationDelay: `${delay}ms` }}>
-    <div className="feature-icon">{icon}</div>
-    <h3>{title}</h3>
-    <p>{desc}</p>
-  </div>
-);
-
-// Stat Counter Component
-const StatItem = ({ value, label }) => (
-  <div className="stat-item">
-    <span className="stat-value">{value}</span>
-    <span className="stat-label">{label}</span>
-  </div>
-);
-
-export default function Welcome() {
+const Welcome = () => {
   const navigate = useNavigate();
-  const [scrolled, setScrolled] = useState(false);
+  const [mousePosition, setMousePosition] = useState({ x: 0, y: 0 });
+  const [isLoaded, setIsLoaded] = useState(false);
 
   useEffect(() => {
-    const handleScroll = () => setScrolled(window.scrollY > 50);
-    window.addEventListener('scroll', handleScroll);
-    return () => window.removeEventListener('scroll', handleScroll);
+    setIsLoaded(true);
+    const handleMouseMove = (e) => {
+      setMousePosition({ x: e.clientX, y: e.clientY });
+    };
+    window.addEventListener('mousemove', handleMouseMove);
+    return () => window.removeEventListener('mousemove', handleMouseMove);
   }, []);
 
-  const features = [
-    { icon: '📱', title: 'Instant Airtime', desc: 'Top up MTN, GLO, Airtel, 9mobile in seconds' },
-    { icon: '📶', title: 'Cheap Data', desc: 'Best data prices across all networks' },
-    { icon: '⚡', title: 'Pay Bills', desc: 'Electricity, cable TV, and more' },
-    { icon: '🛡️', title: 'KYC Verification', desc: 'Verify NIN & BVN instantly' },
-    { icon: '🤖', title: 'AI Assistant', desc: 'Chat to make transactions' },
-    { icon: '💳', title: 'Virtual Account', desc: 'Fund wallet via bank transfer' },
+  const services = [
+    { icon: '📱', title: 'Airtime', desc: 'Instant recharge', color: '#8B5CF6' },
+    { icon: '📶', title: 'Data', desc: '57 cheap plans', color: '#06B6D4' },
+    { icon: '💡', title: 'Electricity', desc: 'Pay bills fast', color: '#F59E0B' },
+    { icon: '📺', title: 'Cable TV', desc: 'GOtv • DStv', color: '#EF4444' },
+    { icon: '💸', title: 'P2P Transfer', desc: 'Send money free', color: '#10B981' },
+    { icon: '🎁', title: 'Gift Cards', desc: '300+ brands', color: '#EC4899' },
+    { icon: '🌍', title: 'Intl Topup', desc: '140+ countries', color: '#3B82F6' },
+    { icon: '🎰', title: 'Betting', desc: '14 platforms', color: '#F97316' },
+    { icon: '📚', title: 'JAMB CBT', desc: '3,749 questions', color: '#8B5CF6' },
+    { icon: '🤖', title: 'AI Study Hub', desc: 'Smart learning', color: '#06B6D4' },
+    { icon: '🎓', title: 'Edu PINs', desc: 'WAEC • JAMB', color: '#10B981' },
+    { icon: '🔍', title: 'KYC', desc: 'NIN • BVN', color: '#6366F1' },
+  ];
+
+  const stats = [
+    { value: '13+', label: 'Services' },
+    { value: '57', label: 'Data Plans' },
+    { value: '300+', label: 'Gift Cards' },
+    { value: '140+', label: 'Countries' },
   ];
 
   return (
-    <>
-      <style>{`
-        @import url('https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap');
-        
-        * {
-          margin: 0;
-          padding: 0;
-          box-sizing: border-box;
-        }
-
-        .welcome-page {
-          font-family: 'Plus Jakarta Sans', -apple-system, sans-serif;
-          background: #050508;
-          color: #fff;
-          min-height: 100vh;
-          overflow-x: hidden;
-        }
-
-        /* Animated Background */
-        .bg-gradient {
-          position: fixed;
-          inset: 0;
-          z-index: 0;
-          overflow: hidden;
-          pointer-events: none;
-        }
-
-        .bg-orb {
-          position: absolute;
-          border-radius: 50%;
-          filter: blur(120px);
-          animation: float 20s ease-in-out infinite;
-        }
-
-        .bg-orb-1 {
-          width: 600px;
-          height: 600px;
-          background: #8B5CF6;
-          top: -20%;
-          left: -10%;
-          opacity: 0.15;
-        }
-
-        .bg-orb-2 {
-          width: 500px;
-          height: 500px;
-          background: #06B6D4;
-          bottom: -10%;
-          right: -10%;
-          opacity: 0.12;
-          animation-delay: -10s;
-        }
-
-        .bg-orb-3 {
-          width: 400px;
-          height: 400px;
-          background: #D946EF;
-          top: 40%;
-          right: 20%;
-          opacity: 0.08;
-          animation-delay: -5s;
-        }
-
-        @keyframes float {
-          0%, 100% { transform: translate(0, 0) scale(1); }
-          25% { transform: translate(30px, -30px) scale(1.05); }
-          50% { transform: translate(-20px, 20px) scale(0.95); }
-          75% { transform: translate(20px, 30px) scale(1.02); }
-        }
-
-        /* Grid Pattern */
-        .bg-grid {
-          position: fixed;
-          inset: 0;
-          background-image: 
-            linear-gradient(rgba(139, 92, 246, 0.03) 1px, transparent 1px),
-            linear-gradient(90deg, rgba(139, 92, 246, 0.03) 1px, transparent 1px);
-          background-size: 60px 60px;
-          z-index: 0;
-          pointer-events: none;
-        }
-
-        /* Navigation */
-        .nav {
-          position: fixed;
-          top: 0;
-          left: 0;
-          right: 0;
-          z-index: 100;
-          padding: 16px 24px;
-          display: flex;
-          justify-content: space-between;
-          align-items: center;
-          transition: all 0.3s ease;
-        }
-
-        .nav.scrolled {
-          background: rgba(5, 5, 8, 0.85);
-          backdrop-filter: blur(20px);
-          border-bottom: 1px solid rgba(255, 255, 255, 0.06);
-        }
-
-        .nav-brand {
-          display: flex;
-          align-items: center;
-          gap: 12px;
-        }
-
-        .nav-brand-text {
-          display: flex;
-          flex-direction: column;
-        }
-
-        .nav-brand-name {
-          font-size: 22px;
-          font-weight: 800;
-          background: linear-gradient(135deg, #fff 0%, #A1A1AA 100%);
-          -webkit-background-clip: text;
-          -webkit-text-fill-color: transparent;
-          letter-spacing: -0.5px;
-        }
-
-        .nav-brand-sub {
-          font-size: 10px;
-          color: #71717A;
-          letter-spacing: 2px;
-          text-transform: uppercase;
-        }
-
-        .nav-btn {
-          padding: 12px 28px;
-          background: rgba(255, 255, 255, 0.08);
-          border: 1px solid rgba(255, 255, 255, 0.12);
-          border-radius: 12px;
-          color: #fff;
-          font-size: 14px;
-          font-weight: 600;
-          cursor: pointer;
-          transition: all 0.3s ease;
-        }
-
-        .nav-btn:hover {
-          background: rgba(255, 255, 255, 0.12);
-          transform: translateY(-2px);
-        }
-
-        /* Hero Section */
-        .hero {
-          min-height: 100vh;
-          display: flex;
-          flex-direction: column;
-          justify-content: center;
-          align-items: center;
-          text-align: center;
-          padding: 120px 24px 80px;
-          position: relative;
-          z-index: 1;
-        }
-
-        .hero-badge {
-          display: inline-flex;
-          align-items: center;
-          gap: 8px;
-          padding: 8px 16px;
-          background: rgba(16, 185, 129, 0.1);
-          border: 1px solid rgba(16, 185, 129, 0.25);
-          border-radius: 100px;
-          margin-bottom: 32px;
-          animation: fadeInUp 0.8s ease forwards;
-        }
-
-        .hero-badge-dot {
-          width: 8px;
-          height: 8px;
-          background: #10B981;
-          border-radius: 50%;
-          animation: pulse 2s infinite;
-        }
-
-        .hero-badge-text {
-          font-size: 13px;
-          color: #10B981;
-          font-weight: 600;
-        }
-
-        @keyframes pulse {
-          0%, 100% { opacity: 1; transform: scale(1); }
-          50% { opacity: 0.6; transform: scale(1.1); }
-        }
-
-        .hero-title {
-          font-size: clamp(40px, 8vw, 72px);
-          font-weight: 800;
-          line-height: 1.05;
-          margin-bottom: 24px;
-          animation: fadeInUp 0.8s ease 0.1s forwards;
-          opacity: 0;
-        }
-
-        .hero-title-gradient {
-          background: linear-gradient(135deg, #8B5CF6 0%, #06B6D4 50%, #D946EF 100%);
-          -webkit-background-clip: text;
-          -webkit-text-fill-color: transparent;
-          background-size: 200% 200%;
-          animation: gradientShift 5s ease infinite;
-        }
-
-        @keyframes gradientShift {
-          0%, 100% { background-position: 0% 50%; }
-          50% { background-position: 100% 50%; }
-        }
-
-        .hero-subtitle {
-          font-size: clamp(16px, 3vw, 20px);
-          color: #A1A1AA;
-          max-width: 600px;
-          margin: 0 auto 48px;
-          line-height: 1.7;
-          animation: fadeInUp 0.8s ease 0.2s forwards;
-          opacity: 0;
-        }
-
-        .hero-cta {
-          display: flex;
-          flex-direction: column;
-          align-items: center;
-          gap: 16px;
-          animation: fadeInUp 0.8s ease 0.3s forwards;
-          opacity: 0;
-        }
-
-        .btn-primary {
-          padding: 18px 48px;
-          background: linear-gradient(135deg, #8B5CF6 0%, #06B6D4 100%);
-          border: none;
-          border-radius: 16px;
-          color: #fff;
-          font-size: 17px;
-          font-weight: 700;
-          cursor: pointer;
-          transition: all 0.3s ease;
-          display: flex;
-          align-items: center;
-          gap: 10px;
-          box-shadow: 0 8px 32px rgba(139, 92, 246, 0.35);
-        }
-
-        .btn-primary:hover {
-          transform: translateY(-4px);
-          box-shadow: 0 16px 48px rgba(139, 92, 246, 0.45);
-        }
-
-        .btn-primary svg {
-          transition: transform 0.3s ease;
-        }
-
-        .btn-primary:hover svg {
-          transform: translateX(4px);
-        }
-
-        .hero-cta-sub {
-          font-size: 13px;
-          color: #71717A;
-        }
-
-        .hero-cta-sub span {
-          color: #10B981;
-          font-weight: 600;
-        }
-
-        @keyframes fadeInUp {
-          from { opacity: 0; transform: translateY(30px); }
-          to { opacity: 1; transform: translateY(0); }
-        }
-
-        /* Stats Section */
-        .stats {
-          display: flex;
-          justify-content: center;
-          gap: 48px;
-          padding: 60px 24px;
-          border-top: 1px solid rgba(255, 255, 255, 0.06);
-          border-bottom: 1px solid rgba(255, 255, 255, 0.06);
-          background: rgba(255, 255, 255, 0.02);
-          position: relative;
-          z-index: 1;
-          flex-wrap: wrap;
-        }
-
-        .stat-item {
-          display: flex;
-          flex-direction: column;
-          align-items: center;
-          gap: 4px;
-        }
-
-        .stat-value {
-          font-size: 36px;
-          font-weight: 800;
-          background: linear-gradient(135deg, #fff 0%, #8B5CF6 100%);
-          -webkit-background-clip: text;
-          -webkit-text-fill-color: transparent;
-        }
-
-        .stat-label {
-          font-size: 14px;
-          color: #71717A;
-        }
-
-        /* Features Section */
-        .features {
-          padding: 100px 24px;
-          position: relative;
-          z-index: 1;
-        }
-
-        .section-header {
-          text-align: center;
-          margin-bottom: 64px;
-        }
-
-        .section-tag {
-          display: inline-block;
-          padding: 8px 20px;
-          background: rgba(139, 92, 246, 0.1);
-          border: 1px solid rgba(139, 92, 246, 0.25);
-          border-radius: 100px;
-          font-size: 12px;
-          font-weight: 700;
-          color: #8B5CF6;
-          letter-spacing: 2px;
-          margin-bottom: 20px;
-        }
-
-        .section-title {
-          font-size: clamp(28px, 5vw, 42px);
-          font-weight: 800;
-          margin-bottom: 16px;
-        }
-
-        .section-desc {
-          font-size: 17px;
-          color: #A1A1AA;
-          max-width: 500px;
-          margin: 0 auto;
-        }
-
-        .features-grid {
-          display: grid;
-          grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
-          gap: 24px;
-          max-width: 1100px;
-          margin: 0 auto;
-        }
-
-        .feature-card {
-          background: rgba(255, 255, 255, 0.03);
-          border: 1px solid rgba(255, 255, 255, 0.06);
-          border-radius: 20px;
-          padding: 32px;
-          transition: all 0.4s ease;
-          animation: fadeInUp 0.6s ease forwards;
-          opacity: 0;
-        }
-
-        .feature-card:hover {
-          background: rgba(255, 255, 255, 0.06);
-          border-color: rgba(139, 92, 246, 0.3);
-          transform: translateY(-8px);
-        }
-
-        .feature-icon {
-          font-size: 40px;
-          margin-bottom: 20px;
-        }
-
-        .feature-card h3 {
-          font-size: 20px;
-          font-weight: 700;
-          margin-bottom: 10px;
-        }
-
-        .feature-card p {
-          font-size: 15px;
-          color: #A1A1AA;
-          line-height: 1.6;
-        }
-
-        /* AI Section */
-        .ai-section {
-          padding: 100px 24px;
-          background: rgba(217, 70, 239, 0.03);
-          border-top: 1px solid rgba(217, 70, 239, 0.1);
-          border-bottom: 1px solid rgba(217, 70, 239, 0.1);
-          position: relative;
-          z-index: 1;
-        }
-
-        .ai-content {
-          max-width: 1000px;
-          margin: 0 auto;
-          display: grid;
-          grid-template-columns: 1fr 1fr;
-          gap: 60px;
-          align-items: center;
-        }
-
-        .ai-demo {
-          background: #0a0a0f;
-          border: 1px solid rgba(255, 255, 255, 0.08);
-          border-radius: 24px;
-          padding: 24px;
-          box-shadow: 0 20px 60px rgba(0, 0, 0, 0.4);
-        }
-
-        .ai-demo-header {
-          display: flex;
-          align-items: center;
-          gap: 12px;
-          margin-bottom: 20px;
-          padding-bottom: 16px;
-          border-bottom: 1px solid rgba(255, 255, 255, 0.06);
-        }
-
-        .ai-avatar {
-          width: 44px;
-          height: 44px;
-          background: linear-gradient(135deg, #D946EF 0%, #8B5CF6 100%);
-          border-radius: 12px;
-          display: flex;
-          align-items: center;
-          justify-content: center;
-          font-size: 22px;
-        }
-
-        .ai-demo-header-text h4 {
-          font-size: 15px;
-          font-weight: 700;
-        }
-
-        .ai-demo-header-text p {
-          font-size: 12px;
-          color: #71717A;
-        }
-
-        .ai-messages {
-          display: flex;
-          flex-direction: column;
-          gap: 12px;
-        }
-
-        .ai-msg {
-          padding: 14px 18px;
-          border-radius: 16px;
-          font-size: 14px;
-          line-height: 1.5;
-          max-width: 85%;
-          animation: msgSlide 0.5s ease forwards;
-        }
-
-        .ai-msg.bot {
-          background: rgba(255, 255, 255, 0.06);
-          border: 1px solid rgba(255, 255, 255, 0.08);
-          align-self: flex-start;
-        }
-
-        .ai-msg.user {
-          background: linear-gradient(135deg, #8B5CF6 0%, #06B6D4 100%);
-          align-self: flex-end;
-        }
-
-        @keyframes msgSlide {
-          from { opacity: 0; transform: translateY(10px); }
-          to { opacity: 1; transform: translateY(0); }
-        }
-
-        .ai-text h2 {
-          font-size: clamp(28px, 5vw, 40px);
-          font-weight: 800;
-          margin-bottom: 20px;
-        }
-
-        .ai-text h2 span {
-          background: linear-gradient(135deg, #D946EF 0%, #8B5CF6 100%);
-          -webkit-background-clip: text;
-          -webkit-text-fill-color: transparent;
-        }
-
-        .ai-text p {
-          font-size: 17px;
-          color: #A1A1AA;
-          line-height: 1.8;
-          margin-bottom: 28px;
-        }
-
-        .ai-features {
-          list-style: none;
-          display: flex;
-          flex-direction: column;
-          gap: 14px;
-        }
-
-        .ai-features li {
-          display: flex;
-          align-items: center;
-          gap: 12px;
-          font-size: 15px;
-        }
-
-        .ai-features li::before {
-          content: '✓';
-          width: 24px;
-          height: 24px;
-          background: rgba(16, 185, 129, 0.15);
-          color: #10B981;
-          border-radius: 50%;
-          display: flex;
-          align-items: center;
-          justify-content: center;
-          font-size: 12px;
-          font-weight: 700;
-        }
-
-        /* CTA Section */
-        .cta {
-          padding: 120px 24px;
-          text-align: center;
-          position: relative;
-          z-index: 1;
-        }
-
-        .cta-box {
-          max-width: 700px;
-          margin: 0 auto;
-          padding: 60px 40px;
-          background: linear-gradient(135deg, rgba(139, 92, 246, 0.1) 0%, rgba(6, 182, 212, 0.1) 100%);
-          border: 1px solid rgba(139, 92, 246, 0.2);
-          border-radius: 32px;
-          position: relative;
-          overflow: hidden;
-        }
-
-        .cta-box::before {
-          content: '';
-          position: absolute;
-          top: -50%;
-          left: -50%;
-          width: 200%;
-          height: 200%;
-          background: radial-gradient(circle, rgba(139, 92, 246, 0.1) 0%, transparent 50%);
-          animation: rotateBg 20s linear infinite;
-        }
-
-        @keyframes rotateBg {
-          from { transform: rotate(0deg); }
-          to { transform: rotate(360deg); }
-        }
-
-        .cta-content {
-          position: relative;
-          z-index: 1;
-        }
-
-        .cta h2 {
-          font-size: clamp(28px, 5vw, 40px);
-          font-weight: 800;
-          margin-bottom: 16px;
-        }
-
-        .cta p {
-          font-size: 17px;
-          color: #A1A1AA;
-          margin-bottom: 32px;
-        }
-
-        /* Footer */
-        .footer {
-          padding: 40px 24px;
-          border-top: 1px solid rgba(255, 255, 255, 0.06);
-          position: relative;
-          z-index: 1;
-        }
-
-        .footer-content {
-          max-width: 1100px;
-          margin: 0 auto;
-          display: flex;
-          justify-content: space-between;
-          align-items: center;
-          flex-wrap: wrap;
-          gap: 24px;
-        }
-
-        .footer-brand {
-          display: flex;
-          align-items: center;
-          gap: 12px;
-        }
-
-        .footer-brand-text {
-          font-size: 18px;
-          font-weight: 700;
-        }
-
-        .footer-brand-sub {
-          font-size: 11px;
-          color: #71717A;
-          letter-spacing: 1px;
-        }
-
-        .footer-links {
-          display: flex;
-          gap: 32px;
-        }
-
-        .footer-links a {
-          color: #71717A;
-          text-decoration: none;
-          font-size: 14px;
-          transition: color 0.3s;
-          cursor: pointer;
-        }
-
-        .footer-links a:hover {
-          color: #fff;
-        }
-
-        .footer-cac {
-          display: flex;
-          align-items: center;
-          gap: 10px;
-          padding: 10px 16px;
-          background: rgba(16, 185, 129, 0.08);
-          border: 1px solid rgba(16, 185, 129, 0.2);
-          border-radius: 10px;
-        }
-
-        .footer-cac-icon {
-          font-size: 18px;
-        }
-
-        .footer-cac-text {
-          font-size: 11px;
-          color: #10B981;
-          font-weight: 600;
-        }
-
-        .footer-cac-num {
-          font-size: 10px;
-          color: #71717A;
-        }
-
-        .footer-bottom {
-          text-align: center;
-          margin-top: 40px;
-          padding-top: 24px;
-          border-top: 1px solid rgba(255, 255, 255, 0.04);
-          color: #52525B;
-          font-size: 13px;
-        }
-
-        /* Mobile Responsive */
-        @media (max-width: 900px) {
-          .ai-content {
-            grid-template-columns: 1fr;
-            gap: 40px;
-          }
-          .ai-demo { order: 1; }
-          .ai-text { order: 0; text-align: center; }
-          .ai-features { align-items: center; }
-        }
-
-        @media (max-width: 600px) {
-          .nav { padding: 12px 16px; }
-          .nav-brand-name { font-size: 18px; }
-          .nav-btn { padding: 10px 20px; font-size: 13px; }
-          .hero { padding: 100px 20px 60px; }
-          .stats { gap: 32px; padding: 40px 20px; }
-          .stat-value { font-size: 28px; }
-          .features, .ai-section, .cta { padding: 60px 20px; }
-          .footer-content { flex-direction: column; text-align: center; }
-          .footer-links { flex-wrap: wrap; justify-content: center; gap: 20px; }
-        }
-      `}</style>
-
-      <div className="welcome-page">
-        {/* Animated Background */}
-        <div className="bg-gradient">
-          <div className="bg-orb bg-orb-1" />
-          <div className="bg-orb bg-orb-2" />
-          <div className="bg-orb bg-orb-3" />
+    <div style={styles.container}>
+      {/* Animated Background */}
+      <div style={styles.bgGradient} />
+      <div style={styles.gridOverlay} />
+      
+      {/* Floating Orbs */}
+      <div style={{
+        ...styles.orb,
+        ...styles.orb1,
+        transform: `translate(${mousePosition.x * 0.02}px, ${mousePosition.y * 0.02}px)`,
+      }} />
+      <div style={{
+        ...styles.orb,
+        ...styles.orb2,
+        transform: `translate(${mousePosition.x * -0.015}px, ${mousePosition.y * -0.015}px)`,
+      }} />
+      <div style={{
+        ...styles.orb,
+        ...styles.orb3,
+        transform: `translate(${mousePosition.x * 0.01}px, ${mousePosition.y * -0.01}px)`,
+      }} />
+
+      {/* Navigation */}
+      <nav style={styles.nav}>
+        <div style={styles.logo}>
+          <span style={styles.logoIcon}>⚡</span>
+          <span style={styles.logoText}>onetap</span>
         </div>
-        <div className="bg-grid" />
-
-        {/* Navigation */}
-        <nav className={`nav ${scrolled ? 'scrolled' : ''}`}>
-          <div className="nav-brand">
-            <PayEngineLogo size={42} />
-            <div className="nav-brand-text">
-              <span className="nav-brand-name">PayEngine</span>
-              <span className="nav-brand-sub">by OneTap (ChiVera) </span>
-            </div>
-          </div>
-          <button className="nav-btn" onClick={() => navigate('/auth')}>
-            Sign In
+        <div style={styles.navButtons}>
+          <button onClick={() => navigate('/auth')} style={styles.loginBtn}>
+            Log In
           </button>
-        </nav>
+          <button onClick={() => navigate('/auth')} style={styles.signupBtn}>
+            Get Started
+          </button>
+        </div>
+      </nav>
 
-        {/* Hero Section */}
-        <section className="hero">
-          <div className="hero-badge">
-            <div className="hero-badge-dot" />
-            <span className="hero-badge-text">CAC Registered · RC 9247692</span>
+      {/* Hero Section */}
+      <section style={styles.hero}>
+        <div style={{
+          ...styles.heroContent,
+          opacity: isLoaded ? 1 : 0,
+          transform: isLoaded ? 'translateY(0)' : 'translateY(30px)',
+        }}>
+          <div style={styles.badge}>
+            <span style={styles.badgeDot} />
+            <span>CAC Registered • RC 9247692</span>
           </div>
           
-          <h1 className="hero-title">
-            VTU Payments Made<br />
-            <span className="hero-title-gradient">Ridiculously Simple</span>
+          <h1 style={styles.heroTitle}>
+            <span style={styles.gradientText}>Everything</span> You Need.
+            <br />
+            <span style={styles.gradientText2}>One Tap</span> Away.
           </h1>
           
-          <p className="hero-subtitle">
-            PayEngine by OneTap — Nigeria's smartest VTU payment platform. Buy airtime, data, pay bills, 
-            and verify KYC with one tap. Powered by AI for the fastest experience.
+          <p style={styles.heroSubtitle}>
+            Nigeria's most advanced super app. Buy airtime, pay bills, send money, 
+            trade gift cards, and access AI-powered learning — all in one place.
           </p>
 
-          <div className="hero-cta">
-            <button className="btn-primary" onClick={() => navigate('/auth')}>
-              Get Started — It's Free
-              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+          <div style={styles.heroCTA}>
+            <button onClick={() => navigate('/auth')} style={styles.primaryBtn}>
+              <span>Create Free Account</span>
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
                 <path d="M5 12h14M12 5l7 7-7 7"/>
               </svg>
             </button>
-            <p className="hero-cta-sub">
-              <span>✓</span> No fees to sign up · Instant wallet funding
-            </p>
+            <button onClick={() => navigate('/auth')} style={styles.secondaryBtn}>
+              <span>I Have an Account</span>
+            </button>
           </div>
-        </section>
 
-        {/* Stats */}
-        <section className="stats">
-          <StatItem value="30%+" label="Cheaper than most apps" />
-          <StatItem value="99.9%" label="Uptime" />
-          <StatItem value="<3s" label="Delivery Time" />
-        </section>
-
-        {/* Features */}
-        <section className="features">
-          <div className="section-header">
-            <span className="section-tag">SERVICES</span>
-            <h2 className="section-title">Everything in One App</h2>
-            <p className="section-desc">All your digital payments, simplified and secured.</p>
-          </div>
-          <div className="features-grid">
-            {features.map((f, i) => (
-              <FeatureCard key={i} icon={f.icon} title={f.title} desc={f.desc} delay={i * 100} />
+          {/* Stats */}
+          <div style={styles.statsRow}>
+            {stats.map((stat, i) => (
+              <div key={i} style={styles.statItem}>
+                <span style={styles.statValue}>{stat.value}</span>
+                <span style={styles.statLabel}>{stat.label}</span>
+              </div>
             ))}
           </div>
-        </section>
+        </div>
 
-        {/* AI Section */}
-        <section className="ai-section">
-          <div className="ai-content">
-            <div className="ai-text">
-              <span className="section-tag">AI ASSISTANT</span>
-              <h2>Meet <span>PAY ENGINE</span></h2>
-              <p>
-                Our highly trained AI model understands what you need. Just type "send 2GB MTN to 0801..." 
-                and watch the magic happen. It's like having a personal assistant for all your payments.
-              </p>
-              <ul className="ai-features">
-                <li>Friendly and Interactive AI Engine</li>
-                <li>Instant transaction execution</li>
-                <li>24/7 smart support</li>
-                <li>Nigerian Pidgin supported 🇳🇬</li>
-              </ul>
+        {/* Hero Image - Brand Ambassador */}
+        <div style={{
+          ...styles.heroImage,
+          opacity: isLoaded ? 1 : 0,
+          transform: isLoaded ? 'translateX(0)' : 'translateX(50px)',
+        }}>
+          <div style={styles.imageGlow} />
+          <div style={styles.imageContainer}>
+            <img 
+              src="/ambassador.png" 
+              alt="OneTap Brand Ambassador"
+              style={styles.ambassadorImg}
+            />
+          </div>
+        </div>
+      </section>
+
+      {/* Services Section */}
+      <section style={styles.servicesSection}>
+        <div style={styles.sectionHeader}>
+          <span style={styles.sectionTag}>SERVICES</span>
+          <h2 style={styles.sectionTitle}>
+            <span style={styles.gradientText}>13 Services.</span> One Super App.
+          </h2>
+          <p style={styles.sectionSubtitle}>
+            From airtime to AI tutoring, we've got everything covered.
+          </p>
+        </div>
+
+        <div style={styles.servicesGrid}>
+          {services.map((service, i) => (
+            <div 
+              key={i} 
+              style={{
+                ...styles.serviceCard,
+                animationDelay: `${i * 0.05}s`,
+              }}
+              className="service-card"
+            >
+              <div style={{
+                ...styles.serviceIcon,
+                background: `linear-gradient(135deg, ${service.color}20, ${service.color}10)`,
+                border: `1px solid ${service.color}40`,
+              }}>
+                {service.icon}
+              </div>
+              <h3 style={styles.serviceTitle}>{service.title}</h3>
+              <p style={styles.serviceDesc}>{service.desc}</p>
+              <div style={{
+                ...styles.serviceGlow,
+                background: `radial-gradient(circle at center, ${service.color}15 0%, transparent 70%)`,
+              }} />
             </div>
-            <div className="ai-demo">
-              <div className="ai-demo-header">
-                <div className="ai-avatar">✨</div>
-                <div className="ai-demo-header-text">
-                  <h4>PAY ENGINE</h4>
-                  <p>Online · AI Assistant</p>
+          ))}
+        </div>
+      </section>
+
+      {/* AI Section */}
+      <section style={styles.aiSection}>
+        <div style={styles.aiContent}>
+          <span style={styles.sectionTag}>AI-POWERED</span>
+          <h2 style={styles.aiTitle}>
+            Meet <span style={styles.gradientText}>PAY ENGINE</span>
+          </h2>
+          <p style={styles.aiSubtitle}>
+            Your personal AI assistant that understands Nigerian pidgin, 
+            executes transactions, and helps you study for JAMB.
+          </p>
+          
+          <div style={styles.aiFeatures}>
+            <div style={styles.aiFeature}>
+              <span style={styles.aiFeatureIcon}>💬</span>
+              <div>
+                <h4 style={styles.aiFeatureTitle}>Natural Conversations</h4>
+                <p style={styles.aiFeatureDesc}>Just say "Send 5k to 08012345678"</p>
+              </div>
+            </div>
+            <div style={styles.aiFeature}>
+              <span style={styles.aiFeatureIcon}>⚡</span>
+              <div>
+                <h4 style={styles.aiFeatureTitle}>Instant Execution</h4>
+                <p style={styles.aiFeatureDesc}>Transactions complete in seconds</p>
+              </div>
+            </div>
+            <div style={styles.aiFeature}>
+              <span style={styles.aiFeatureIcon}>🧠</span>
+              <div>
+                <h4 style={styles.aiFeatureTitle}>Smart Learning</h4>
+                <p style={styles.aiFeatureDesc}>AI tutor for CBT practice</p>
+              </div>
+            </div>
+          </div>
+
+          <button onClick={() => navigate('/auth')} style={styles.aiCTA}>
+            Try PAY ENGINE Free
+          </button>
+        </div>
+
+        <div style={styles.aiVisual}>
+          <div style={styles.chatWindow}>
+            <div style={styles.chatHeader}>
+              <div style={styles.chatAvatar}>🤖</div>
+              <div>
+                <div style={styles.chatName}>PAY ENGINE</div>
+                <div style={styles.chatStatus}>● Online</div>
+              </div>
+            </div>
+            <div style={styles.chatMessages}>
+              <div style={styles.userMessage}>
+                Buy MTN 1GB for my line
+              </div>
+              <div style={styles.aiMessage}>
+                <div style={styles.aiTyping}>
+                  No wahala! 🔥 Getting you 1GB MTN data on your line...
+                </div>
+                <div style={styles.aiSuccess}>
+                  ✅ Done! 1GB activated. Balance: ₦4,750
                 </div>
               </div>
-              <div className="ai-messages">
-                <div className="ai-msg bot">Hey! 👋 How can I help you today?</div>
-                <div className="ai-msg user">Buy 2GB MTN for 08012345678</div>
-                <div className="ai-msg bot">Done! ✅ 2GB MTN sent to 08012345678. Balance: ₦4,500</div>
-              </div>
             </div>
           </div>
-        </section>
+        </div>
+      </section>
 
-        {/* CTA */}
-        <section className="cta">
-          <div className="cta-box">
-            <div className="cta-content">
-              <h2>Ready to Start?</h2>
-              <p>Join thousands of Nigerians enjoying seamless payments every day.</p>
-              <button className="btn-primary" onClick={() => navigate('/auth')}>
-                Create Free Account
-                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-                  <path d="M5 12h14M12 5l7 7-7 7"/>
-                </svg>
-              </button>
-            </div>
-          </div>
-        </section>
+      {/* CTA Section */}
+      <section style={styles.ctaSection}>
+        <div style={styles.ctaGlow} />
+        <h2 style={styles.ctaTitle}>
+          Ready to Experience the Future?
+        </h2>
+        <p style={styles.ctaSubtitle}>
+          Join 50,000+ Nigerians using OneTap daily
+        </p>
+        <div style={styles.ctaButtons}>
+          <button onClick={() => navigate('/auth')} style={styles.ctaPrimary}>
+            Create Free Account
+          </button>
+          <button onClick={() => navigate('/auth')} style={styles.ctaSecondary}>
+            Sign In
+          </button>
+        </div>
+      </section>
 
-        {/* Footer */}
-        <footer className="footer">
-          <div className="footer-content">
-            <div className="footer-brand">
-              <PayEngineLogo size={36} />
-              <div>
-                <div className="footer-brand-text">PayEngine</div>
-                <div className="footer-brand-sub">by OneTap, a subsidiary of CHIVERA</div>
-              </div>
+      {/* Footer */}
+      <footer style={styles.footer}>
+        <div style={styles.footerContent}>
+          <div style={styles.footerBrand}>
+            <div style={styles.logo}>
+              <span style={styles.logoIcon}>⚡</span>
+              <span style={styles.logoText}>onetap</span>
             </div>
-            <div className="footer-links">
-              <a>Privacy</a>
-              <a>Terms</a>
-              <a onClick={() => window.location.href = 'mailto:chiblinks3@gmail.com'}>Contact</a>
-            </div>
-            <div className="footer-cac">
-              <span className="footer-cac-icon">🛡️</span>
-              <div>
-                <div className="footer-cac-text">CAC VERIFIED</div>
-                <div className="footer-cac-num">RC: 9247692</div>
-              </div>
-            </div>
+            <p style={styles.footerTagline}>by CHIVERA</p>
           </div>
-          <div className="footer-bottom">
-            © 2026 PayEngine by OneTap (CHIVERA). All rights reserved.
+          <div style={styles.footerLinks}>
+            <a href="#" style={styles.footerLink}>Terms</a>
+            <a href="#" style={styles.footerLink}>Privacy</a>
+            <a href="#" style={styles.footerLink}>Support</a>
           </div>
-        </footer>
-      </div>
-    </>
+          <p style={styles.copyright}>
+            © 2026 CHIVERA. RC 9247692. All rights reserved.
+          </p>
+        </div>
+      </footer>
+
+      <style>{`
+        @keyframes float {
+          0%, 100% { transform: translateY(0px); }
+          50% { transform: translateY(-20px); }
+        }
+        @keyframes pulse {
+          0%, 100% { opacity: 1; }
+          50% { opacity: 0.5; }
+        }
+        @keyframes slideUp {
+          from { opacity: 0; transform: translateY(20px); }
+          to { opacity: 1; transform: translateY(0); }
+        }
+        @keyframes glow {
+          0%, 100% { box-shadow: 0 0 20px rgba(139, 92, 246, 0.3); }
+          50% { box-shadow: 0 0 40px rgba(139, 92, 246, 0.5); }
+        }
+        .service-card:hover {
+          transform: translateY(-8px) scale(1.02);
+          border-color: rgba(139, 92, 246, 0.5) !important;
+        }
+        .service-card {
+          animation: slideUp 0.6s ease forwards;
+          opacity: 0;
+        }
+        * {
+          scrollbar-width: thin;
+          scrollbar-color: rgba(139, 92, 246, 0.5) transparent;
+        }
+        *::-webkit-scrollbar {
+          width: 6px;
+        }
+        *::-webkit-scrollbar-track {
+          background: transparent;
+        }
+        *::-webkit-scrollbar-thumb {
+          background: rgba(139, 92, 246, 0.5);
+          border-radius: 3px;
+        }
+      `}</style>
+    </div>
   );
-}
+};
+
+const styles = {
+  container: {
+    minHeight: '100vh',
+    background: '#030014',
+    color: '#fff',
+    fontFamily: "'Inter', -apple-system, BlinkMacSystemFont, sans-serif",
+    overflow: 'hidden',
+    position: 'relative',
+  },
+  bgGradient: {
+    position: 'fixed',
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+    background: `
+      radial-gradient(ellipse 80% 50% at 50% -20%, rgba(139, 92, 246, 0.15), transparent),
+      radial-gradient(ellipse 60% 40% at 100% 0%, rgba(6, 182, 212, 0.1), transparent),
+      radial-gradient(ellipse 50% 30% at 0% 100%, rgba(236, 72, 153, 0.1), transparent)
+    `,
+    pointerEvents: 'none',
+  },
+  gridOverlay: {
+    position: 'fixed',
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+    backgroundImage: `
+      linear-gradient(rgba(139, 92, 246, 0.03) 1px, transparent 1px),
+      linear-gradient(90deg, rgba(139, 92, 246, 0.03) 1px, transparent 1px)
+    `,
+    backgroundSize: '50px 50px',
+    pointerEvents: 'none',
+  },
+  orb: {
+    position: 'fixed',
+    borderRadius: '50%',
+    filter: 'blur(60px)',
+    pointerEvents: 'none',
+    transition: 'transform 0.3s ease-out',
+  },
+  orb1: {
+    width: '400px',
+    height: '400px',
+    background: 'rgba(139, 92, 246, 0.15)',
+    top: '10%',
+    right: '10%',
+  },
+  orb2: {
+    width: '300px',
+    height: '300px',
+    background: 'rgba(6, 182, 212, 0.12)',
+    bottom: '20%',
+    left: '5%',
+  },
+  orb3: {
+    width: '250px',
+    height: '250px',
+    background: 'rgba(236, 72, 153, 0.1)',
+    top: '50%',
+    left: '40%',
+  },
+
+  // Navigation
+  nav: {
+    display: 'flex',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    padding: '20px 5%',
+    position: 'relative',
+    zIndex: 100,
+  },
+  logo: {
+    display: 'flex',
+    alignItems: 'center',
+    gap: '10px',
+  },
+  logoIcon: {
+    fontSize: '28px',
+    filter: 'drop-shadow(0 0 10px rgba(139, 92, 246, 0.5))',
+  },
+  logoText: {
+    fontSize: '24px',
+    fontWeight: '700',
+    background: 'linear-gradient(135deg, #fff, rgba(255,255,255,0.7))',
+    WebkitBackgroundClip: 'text',
+    WebkitTextFillColor: 'transparent',
+  },
+  navButtons: {
+    display: 'flex',
+    gap: '12px',
+  },
+  loginBtn: {
+    padding: '10px 24px',
+    background: 'transparent',
+    border: '1px solid rgba(255,255,255,0.2)',
+    borderRadius: '12px',
+    color: '#fff',
+    fontSize: '14px',
+    fontWeight: '500',
+    cursor: 'pointer',
+    transition: 'all 0.3s ease',
+  },
+  signupBtn: {
+    padding: '10px 24px',
+    background: 'linear-gradient(135deg, #8B5CF6, #06B6D4)',
+    border: 'none',
+    borderRadius: '12px',
+    color: '#fff',
+    fontSize: '14px',
+    fontWeight: '600',
+    cursor: 'pointer',
+    transition: 'all 0.3s ease',
+  },
+
+  // Hero
+  hero: {
+    display: 'flex',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    padding: '60px 5% 100px',
+    gap: '60px',
+    position: 'relative',
+    zIndex: 10,
+    flexWrap: 'wrap',
+  },
+  heroContent: {
+    flex: '1',
+    minWidth: '300px',
+    maxWidth: '600px',
+    transition: 'all 0.8s ease',
+  },
+  badge: {
+    display: 'inline-flex',
+    alignItems: 'center',
+    gap: '8px',
+    padding: '8px 16px',
+    background: 'rgba(139, 92, 246, 0.1)',
+    border: '1px solid rgba(139, 92, 246, 0.3)',
+    borderRadius: '50px',
+    fontSize: '12px',
+    fontWeight: '500',
+    color: '#A78BFA',
+    marginBottom: '24px',
+  },
+  badgeDot: {
+    width: '6px',
+    height: '6px',
+    background: '#10B981',
+    borderRadius: '50%',
+    animation: 'pulse 2s infinite',
+  },
+  heroTitle: {
+    fontSize: 'clamp(36px, 6vw, 64px)',
+    fontWeight: '800',
+    lineHeight: '1.1',
+    marginBottom: '24px',
+    color: '#fff',
+  },
+  gradientText: {
+    background: 'linear-gradient(135deg, #8B5CF6, #06B6D4)',
+    WebkitBackgroundClip: 'text',
+    WebkitTextFillColor: 'transparent',
+  },
+  gradientText2: {
+    background: 'linear-gradient(135deg, #06B6D4, #10B981)',
+    WebkitBackgroundClip: 'text',
+    WebkitTextFillColor: 'transparent',
+  },
+  heroSubtitle: {
+    fontSize: '18px',
+    color: 'rgba(255,255,255,0.6)',
+    lineHeight: '1.7',
+    marginBottom: '32px',
+  },
+  heroCTA: {
+    display: 'flex',
+    gap: '16px',
+    flexWrap: 'wrap',
+    marginBottom: '48px',
+  },
+  primaryBtn: {
+    display: 'flex',
+    alignItems: 'center',
+    gap: '10px',
+    padding: '16px 32px',
+    background: 'linear-gradient(135deg, #8B5CF6, #7C3AED)',
+    border: 'none',
+    borderRadius: '16px',
+    color: '#fff',
+    fontSize: '16px',
+    fontWeight: '600',
+    cursor: 'pointer',
+    transition: 'all 0.3s ease',
+    boxShadow: '0 4px 20px rgba(139, 92, 246, 0.4)',
+  },
+  secondaryBtn: {
+    display: 'flex',
+    alignItems: 'center',
+    gap: '10px',
+    padding: '16px 32px',
+    background: 'rgba(255,255,255,0.05)',
+    border: '1px solid rgba(255,255,255,0.1)',
+    borderRadius: '16px',
+    color: '#fff',
+    fontSize: '16px',
+    fontWeight: '500',
+    cursor: 'pointer',
+    transition: 'all 0.3s ease',
+  },
+  statsRow: {
+    display: 'flex',
+    gap: '32px',
+    flexWrap: 'wrap',
+  },
+  statItem: {
+    display: 'flex',
+    flexDirection: 'column',
+    gap: '4px',
+  },
+  statValue: {
+    fontSize: '28px',
+    fontWeight: '700',
+    background: 'linear-gradient(135deg, #fff, rgba(255,255,255,0.8))',
+    WebkitBackgroundClip: 'text',
+    WebkitTextFillColor: 'transparent',
+  },
+  statLabel: {
+    fontSize: '13px',
+    color: 'rgba(255,255,255,0.5)',
+  },
+
+  // Hero Image
+  heroImage: {
+    flex: '1',
+    minWidth: '300px',
+    maxWidth: '500px',
+    position: 'relative',
+    transition: 'all 0.8s ease 0.2s',
+  },
+  imageGlow: {
+    position: 'absolute',
+    top: '50%',
+    left: '50%',
+    transform: 'translate(-50%, -50%)',
+    width: '120%',
+    height: '120%',
+    background: 'radial-gradient(circle, rgba(6, 182, 212, 0.25) 0%, rgba(139, 92, 246, 0.15) 40%, transparent 70%)',
+    filter: 'blur(50px)',
+  },
+  imageContainer: {
+    position: 'relative',
+    borderRadius: '24px',
+    overflow: 'hidden',
+  },
+  ambassadorImg: {
+    width: '100%',
+    height: 'auto',
+    borderRadius: '24px',
+    border: '2px solid rgba(6, 182, 212, 0.4)',
+    boxShadow: '0 25px 80px rgba(0, 0, 0, 0.6), 0 0 60px rgba(6, 182, 212, 0.2)',
+  },
+
+  // Services
+  servicesSection: {
+    padding: '100px 5%',
+    position: 'relative',
+    zIndex: 10,
+  },
+  sectionHeader: {
+    textAlign: 'center',
+    marginBottom: '60px',
+  },
+  sectionTag: {
+    display: 'inline-block',
+    padding: '6px 14px',
+    background: 'rgba(139, 92, 246, 0.1)',
+    border: '1px solid rgba(139, 92, 246, 0.3)',
+    borderRadius: '50px',
+    fontSize: '11px',
+    fontWeight: '600',
+    letterSpacing: '1px',
+    color: '#A78BFA',
+    marginBottom: '16px',
+  },
+  sectionTitle: {
+    fontSize: 'clamp(28px, 4vw, 42px)',
+    fontWeight: '700',
+    marginBottom: '16px',
+    color: '#fff',
+  },
+  sectionSubtitle: {
+    fontSize: '16px',
+    color: 'rgba(255,255,255,0.5)',
+    maxWidth: '500px',
+    margin: '0 auto',
+  },
+  servicesGrid: {
+    display: 'grid',
+    gridTemplateColumns: 'repeat(auto-fill, minmax(200px, 1fr))',
+    gap: '20px',
+    maxWidth: '1200px',
+    margin: '0 auto',
+  },
+  serviceCard: {
+    position: 'relative',
+    padding: '28px 24px',
+    background: 'rgba(255,255,255,0.03)',
+    border: '1px solid rgba(255,255,255,0.08)',
+    borderRadius: '20px',
+    cursor: 'pointer',
+    transition: 'all 0.3s ease',
+    overflow: 'hidden',
+  },
+  serviceIcon: {
+    width: '50px',
+    height: '50px',
+    borderRadius: '14px',
+    display: 'flex',
+    alignItems: 'center',
+    justifyContent: 'center',
+    fontSize: '24px',
+    marginBottom: '16px',
+  },
+  serviceTitle: {
+    fontSize: '16px',
+    fontWeight: '600',
+    marginBottom: '6px',
+    color: '#fff',
+  },
+  serviceDesc: {
+    fontSize: '13px',
+    color: 'rgba(255,255,255,0.5)',
+  },
+  serviceGlow: {
+    position: 'absolute',
+    bottom: '-50%',
+    left: '-50%',
+    width: '200%',
+    height: '200%',
+    pointerEvents: 'none',
+    opacity: 0,
+    transition: 'opacity 0.3s ease',
+  },
+
+  // AI Section
+  aiSection: {
+    display: 'flex',
+    alignItems: 'center',
+    gap: '60px',
+    padding: '100px 5%',
+    position: 'relative',
+    zIndex: 10,
+    flexWrap: 'wrap',
+  },
+  aiContent: {
+    flex: '1',
+    minWidth: '300px',
+  },
+  aiTitle: {
+    fontSize: 'clamp(28px, 4vw, 42px)',
+    fontWeight: '700',
+    marginBottom: '20px',
+    color: '#fff',
+  },
+  aiSubtitle: {
+    fontSize: '16px',
+    color: 'rgba(255,255,255,0.6)',
+    lineHeight: '1.7',
+    marginBottom: '32px',
+    maxWidth: '450px',
+  },
+  aiFeatures: {
+    display: 'flex',
+    flexDirection: 'column',
+    gap: '20px',
+    marginBottom: '32px',
+  },
+  aiFeature: {
+    display: 'flex',
+    alignItems: 'flex-start',
+    gap: '16px',
+  },
+  aiFeatureIcon: {
+    fontSize: '24px',
+    padding: '10px',
+    background: 'rgba(139, 92, 246, 0.1)',
+    borderRadius: '12px',
+  },
+  aiFeatureTitle: {
+    fontSize: '15px',
+    fontWeight: '600',
+    marginBottom: '4px',
+    color: '#fff',
+  },
+  aiFeatureDesc: {
+    fontSize: '13px',
+    color: 'rgba(255,255,255,0.5)',
+  },
+  aiCTA: {
+    padding: '14px 28px',
+    background: 'linear-gradient(135deg, #06B6D4, #8B5CF6)',
+    border: 'none',
+    borderRadius: '14px',
+    color: '#fff',
+    fontSize: '15px',
+    fontWeight: '600',
+    cursor: 'pointer',
+    transition: 'all 0.3s ease',
+    boxShadow: '0 4px 20px rgba(6, 182, 212, 0.3)',
+  },
+  aiVisual: {
+    flex: '1',
+    minWidth: '300px',
+    maxWidth: '450px',
+  },
+  chatWindow: {
+    background: 'rgba(255,255,255,0.03)',
+    border: '1px solid rgba(255,255,255,0.1)',
+    borderRadius: '24px',
+    overflow: 'hidden',
+    boxShadow: '0 20px 60px rgba(0, 0, 0, 0.3)',
+  },
+  chatHeader: {
+    display: 'flex',
+    alignItems: 'center',
+    gap: '12px',
+    padding: '20px',
+    borderBottom: '1px solid rgba(255,255,255,0.08)',
+  },
+  chatAvatar: {
+    width: '44px',
+    height: '44px',
+    background: 'linear-gradient(135deg, #8B5CF6, #06B6D4)',
+    borderRadius: '14px',
+    display: 'flex',
+    alignItems: 'center',
+    justifyContent: 'center',
+    fontSize: '20px',
+  },
+  chatName: {
+    fontWeight: '600',
+    fontSize: '15px',
+  },
+  chatStatus: {
+    fontSize: '12px',
+    color: '#10B981',
+  },
+  chatMessages: {
+    padding: '20px',
+    display: 'flex',
+    flexDirection: 'column',
+    gap: '16px',
+  },
+  userMessage: {
+    alignSelf: 'flex-end',
+    padding: '14px 18px',
+    background: 'linear-gradient(135deg, #8B5CF6, #7C3AED)',
+    borderRadius: '18px 18px 4px 18px',
+    fontSize: '14px',
+    maxWidth: '80%',
+  },
+  aiMessage: {
+    display: 'flex',
+    flexDirection: 'column',
+    gap: '10px',
+    maxWidth: '85%',
+  },
+  aiTyping: {
+    padding: '14px 18px',
+    background: 'rgba(255,255,255,0.05)',
+    border: '1px solid rgba(255,255,255,0.08)',
+    borderRadius: '18px 18px 18px 4px',
+    fontSize: '14px',
+    color: 'rgba(255,255,255,0.8)',
+  },
+  aiSuccess: {
+    padding: '14px 18px',
+    background: 'rgba(16, 185, 129, 0.15)',
+    border: '1px solid rgba(16, 185, 129, 0.3)',
+    borderRadius: '18px',
+    fontSize: '14px',
+    color: '#10B981',
+  },
+
+  // CTA Section
+  ctaSection: {
+    textAlign: 'center',
+    padding: '100px 5%',
+    position: 'relative',
+    zIndex: 10,
+  },
+  ctaGlow: {
+    position: 'absolute',
+    top: '50%',
+    left: '50%',
+    transform: 'translate(-50%, -50%)',
+    width: '600px',
+    height: '400px',
+    background: 'radial-gradient(circle, rgba(139, 92, 246, 0.15) 0%, transparent 60%)',
+    filter: 'blur(60px)',
+    pointerEvents: 'none',
+  },
+  ctaTitle: {
+    fontSize: 'clamp(28px, 4vw, 42px)',
+    fontWeight: '700',
+    marginBottom: '16px',
+    color: '#fff',
+  },
+  ctaSubtitle: {
+    fontSize: '16px',
+    color: 'rgba(255,255,255,0.5)',
+    marginBottom: '32px',
+  },
+  ctaButtons: {
+    display: 'flex',
+    justifyContent: 'center',
+    gap: '16px',
+    flexWrap: 'wrap',
+  },
+  ctaPrimary: {
+    padding: '16px 40px',
+    background: 'linear-gradient(135deg, #8B5CF6, #06B6D4)',
+    border: 'none',
+    borderRadius: '16px',
+    color: '#fff',
+    fontSize: '16px',
+    fontWeight: '600',
+    cursor: 'pointer',
+    transition: 'all 0.3s ease',
+    boxShadow: '0 4px 20px rgba(139, 92, 246, 0.4)',
+  },
+  ctaSecondary: {
+    padding: '16px 40px',
+    background: 'transparent',
+    border: '1px solid rgba(255,255,255,0.2)',
+    borderRadius: '16px',
+    color: '#fff',
+    fontSize: '16px',
+    fontWeight: '500',
+    cursor: 'pointer',
+    transition: 'all 0.3s ease',
+  },
+
+  // Footer
+  footer: {
+    borderTop: '1px solid rgba(255,255,255,0.08)',
+    padding: '40px 5%',
+    position: 'relative',
+    zIndex: 10,
+  },
+  footerContent: {
+    display: 'flex',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    flexWrap: 'wrap',
+    gap: '24px',
+  },
+  footerBrand: {
+    display: 'flex',
+    flexDirection: 'column',
+    gap: '4px',
+  },
+  footerTagline: {
+    fontSize: '12px',
+    color: 'rgba(255,255,255,0.4)',
+    marginLeft: '38px',
+  },
+  footerLinks: {
+    display: 'flex',
+    gap: '24px',
+  },
+  footerLink: {
+    fontSize: '14px',
+    color: 'rgba(255,255,255,0.5)',
+    textDecoration: 'none',
+    transition: 'color 0.3s ease',
+  },
+  copyright: {
+    fontSize: '12px',
+    color: 'rgba(255,255,255,0.3)',
+  },
+};
+
+export default Welcome;

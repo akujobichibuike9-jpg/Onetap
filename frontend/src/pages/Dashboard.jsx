@@ -108,20 +108,28 @@ const dashboardStyles = `
   .modal-content {
     animation: slideUp 0.3s ease;
   }
-  .study-hub-card {
-    background: linear-gradient(135deg, #059669 0%, #10B981 50%, #34D399 100%);
-    position: relative;
-    overflow: hidden;
+  @keyframes spin {
+    from { transform: rotate(0deg); }
+    to { transform: rotate(360deg); }
   }
-  .study-hub-card::before {
-    content: '';
-    position: absolute;
-    top: -30%;
-    right: -30%;
-    width: 60%;
-    height: 60%;
-    background: radial-gradient(circle, rgba(255,255,255,0.2) 0%, transparent 70%);
-    pointer-events: none;
+  .ai-typing {
+    display: flex;
+    gap: 4px;
+    padding: 14px 18px;
+  }
+  .ai-typing span {
+    width: 8px;
+    height: 8px;
+    background: rgba(255,255,255,0.4);
+    border-radius: 50%;
+    animation: bounce 1.4s ease-in-out infinite;
+  }
+  .ai-typing span:nth-child(1) { animation-delay: 0s; }
+  .ai-typing span:nth-child(2) { animation-delay: 0.2s; }
+  .ai-typing span:nth-child(3) { animation-delay: 0.4s; }
+  @keyframes bounce {
+    0%, 60%, 100% { transform: translateY(0); }
+    30% { transform: translateY(-8px); }
   }
 `;
 
@@ -135,7 +143,7 @@ const injectStyles = () => {
   }
 };
 
-// Bottom Nav - Removed Services
+// Bottom Nav
 export const BottomNav = ({ active, onAIClick }) => {
   const navigate = useNavigate();
   const location = useLocation();
@@ -290,7 +298,6 @@ const TransferModal = ({ onClose, onSuccess }) => {
             </>
           ) : (
             <>
-              {/* Found User Card */}
               <div style={{ background: 'rgba(139,92,246,0.1)', border: '1px solid rgba(139,92,246,0.2)', borderRadius: 14, padding: 16, marginBottom: 20, display: 'flex', alignItems: 'center', gap: 14 }}>
                 <div style={{ width: 48, height: 48, borderRadius: '50%', background: 'linear-gradient(135deg, #8B5CF6, #6366F1)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 18, fontWeight: 700 }}>
                   {foundUser?.name?.charAt(0)?.toUpperCase()}
@@ -354,81 +361,245 @@ const TransferModal = ({ onClose, onSuccess }) => {
   );
 };
 
-// AI Chat Component
+// AI Chat Component - UPDATED with full action execution
 const AIChat = ({ onClose }) => {
   const { user, refreshUser } = useUser();
   const navigate = useNavigate();
-  const [msgs, setMsgs] = useState([{ role: 'ai', text: `Hey ${user?.name?.split(' ')[0] || 'there'}! I'm PAY ENGINE. I can help with airtime, data, bills, or KYC. What do you need?` }]);
+  const [msgs, setMsgs] = useState([{ role: 'ai', text: `How far ${user?.name?.split(' ')[0] || 'there'}! 👋 I'm PAY ENGINE. I can send money, buy airtime, data, pay bills — just tell me what you need!` }]);
   const [inp, setInp] = useState('');
   const [loading, setLoading] = useState(false);
+  const [executing, setExecuting] = useState(false);
   const ref = useRef(null);
+  
   useEffect(() => { ref.current?.scrollIntoView({ behavior: 'smooth' }); }, [msgs]);
 
+  // Parse action from AI response
+  const parseAction = (reply) => {
+    if (!reply.includes('###ACTION###')) return { cleanReply: reply, action: null };
+    
+    const actionMatch = reply.match(/###ACTION###(.+?)###/s);
+    if (actionMatch) {
+      try {
+        const action = JSON.parse(actionMatch[1]);
+        const cleanReply = reply.replace(/###ACTION###.+?###/gs, '').trim();
+        return { cleanReply, action };
+      } catch (e) {
+        console.error('Failed to parse action:', e);
+        return { cleanReply: reply.replace(/###ACTION###.+?###/gs, '').trim(), action: null };
+      }
+    }
+    return { cleanReply: reply, action: null };
+  };
+
+  // Execute action
+  const executeAction = async (action) => {
+    if (!action || !action.type) return;
+    
+    setExecuting(true);
+    
+    try {
+      const res = await api.post('/ai/execute', { action });
+      
+      if (res.data.success) {
+        setMsgs(p => [...p, { role: 'ai', text: `✅ ${res.data.message}`, isSuccess: true }]);
+        await refreshUser();
+      } else {
+        setMsgs(p => [...p, { role: 'ai', text: `❌ ${res.data.message}`, isError: true }]);
+      }
+    } catch (e) {
+      console.error('Execute error:', e);
+      setMsgs(p => [...p, { role: 'ai', text: `❌ ${e.response?.data?.message || e.response?.data?.error || 'Something went wrong. Please try again.'}`, isError: true }]);
+    }
+    
+    setExecuting(false);
+  };
+
   const send = async () => {
-    if (!inp.trim() || loading) return;
+    if (!inp.trim() || loading || executing) return;
     const m = inp.trim();
     setInp('');
     setMsgs(p => [...p, { role: 'user', text: m }]);
     setLoading(true);
+    
     try {
-      const history = msgs.map(msg => ({ role: msg.role, text: msg.text }));
+      // Build history for context
+      const history = msgs.slice(-10).map(msg => ({ role: msg.role === 'ai' ? 'assistant' : 'user', text: msg.text }));
+      
       const res = await api.post('/ai/chat', { message: m, history });
-      const reply = res.data.reply || "I'm not sure how to help with that.";
-      const action = res.data.action;
+      
+      let reply = res.data.reply || "I'm not sure how to help with that.";
+      let action = res.data.action;
+      
+      // If action wasn't parsed by backend, try to parse from reply
+      if (!action) {
+        const parsed = parseAction(reply);
+        reply = parsed.cleanReply;
+        action = parsed.action;
+      }
+      
+      // Add the AI reply
       setMsgs(p => [...p, { role: 'ai', text: reply }]);
+      setLoading(false);
+      
+      // Execute action if present
       if (action) {
-        if (action.type === 'navigate') setTimeout(() => { onClose(); navigate(`/${action.to}`); }, 1000);
-        else if (action.type === 'balance') await refreshUser();
-        else if (action.type === 'airtime' && action.network && action.phone && action.amount) {
-          try {
-            const execRes = await api.post('/ai/execute', { action });
-            setMsgs(p => [...p, { role: 'ai', text: execRes.data.success ? `✅ ${execRes.data.message}` : `❌ ${execRes.data.message}` }]);
-            if (execRes.data.success) await refreshUser();
-          } catch (e) { setMsgs(p => [...p, { role: 'ai', text: `❌ ${e.response?.data?.error || 'Something went wrong.'}` }]); }
-        } else if (action.type === 'data' && action.network && action.phone && action.planId) {
-          try {
-            const execRes = await api.post('/ai/execute', { action });
-            setMsgs(p => [...p, { role: 'ai', text: execRes.data.success ? `✅ ${execRes.data.message}` : `❌ ${execRes.data.message}` }]);
-            if (execRes.data.success) await refreshUser();
-          } catch (e) { setMsgs(p => [...p, { role: 'ai', text: `❌ ${e.response?.data?.error || 'Something went wrong.'}` }]); }
+        // Handle navigation actions
+        if (action.type === 'navigate') {
+          setTimeout(() => {
+            onClose();
+            navigate(`/${action.to}`);
+          }, 1000);
+        } else {
+          // Execute transaction actions
+          await executeAction(action);
         }
       }
-    } catch (e) { setMsgs(p => [...p, { role: 'ai', text: 'Oops, something went wrong. Try again?' }]); }
-    setLoading(false);
+      
+    } catch (e) {
+      console.error('AI Chat error:', e);
+      setMsgs(p => [...p, { role: 'ai', text: 'Oops, something went wrong. Try again?' }]);
+      setLoading(false);
+    }
   };
 
   const quickActions = [
-    { label: 'Check Balance', msg: 'What is my balance?' },
-    { label: 'Buy Airtime', msg: 'I want to buy airtime' },
-    { label: 'Buy Data', msg: 'I need to buy data' },
+    { label: '💰 My Balance', msg: 'What is my balance?' },
+    { label: '📱 Buy Airtime', msg: 'Buy ₦500 MTN airtime for my number' },
+    { label: '📶 Buy Data', msg: 'I want to buy 1GB MTN data' },
+    { label: '💸 Send Money', msg: 'Send ₦1000 to' },
   ];
 
   return (
     <div style={{ position: 'fixed', inset: 0, zIndex: 50, background: '#0A0A0F', display: 'flex', flexDirection: 'column' }}>
+      {/* Header */}
       <div style={{ padding: 16, borderBottom: '1px solid rgba(255,255,255,0.06)', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-          <div style={{ width: 44, height: 44, borderRadius: 14, background: 'linear-gradient(135deg, #8B5CF6, #D946EF)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#fff' }}><Sparkles size={22} /></div>
-          <div><h3 style={{ fontWeight: 700, fontSize: 16, color: '#fff' }}>PAY ENGINE</h3><span style={{ color: '#10B981', fontSize: 12 }}>● Online</span></div>
+          <div style={{ width: 44, height: 44, borderRadius: 14, background: 'linear-gradient(135deg, #8B5CF6, #D946EF)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#fff' }}>
+            <Sparkles size={22} />
+          </div>
+          <div>
+            <h3 style={{ fontWeight: 700, fontSize: 16, color: '#fff' }}>PAY ENGINE</h3>
+            <span style={{ color: '#10B981', fontSize: 12 }}>● Online</span>
+          </div>
         </div>
-        <button onClick={onClose} style={{ width: 40, height: 40, borderRadius: 12, background: 'rgba(255,255,255,0.05)', border: 'none', color: 'rgba(255,255,255,0.6)', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center' }}><X size={20} /></button>
+        <button onClick={onClose} style={{ width: 40, height: 40, borderRadius: 12, background: 'rgba(255,255,255,0.05)', border: 'none', color: 'rgba(255,255,255,0.6)', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+          <X size={20} />
+        </button>
       </div>
+      
+      {/* Messages */}
       <div style={{ flex: 1, overflowY: 'auto', padding: 16 }}>
         {msgs.map((m, i) => (
           <div key={i} style={{ display: 'flex', justifyContent: m.role === 'user' ? 'flex-end' : 'flex-start', marginBottom: 14 }}>
-            <div style={{ maxWidth: '85%', padding: '14px 18px', borderRadius: 18, fontSize: 14, lineHeight: 1.6, background: m.role === 'user' ? 'linear-gradient(135deg, #8B5CF6, #6366F1)' : 'rgba(255,255,255,0.05)', border: m.role === 'ai' ? '1px solid rgba(255,255,255,0.08)' : 'none', color: '#fff' }}>{m.text}</div>
+            <div style={{ 
+              maxWidth: '85%', 
+              padding: '14px 18px', 
+              borderRadius: 18, 
+              fontSize: 14, 
+              lineHeight: 1.6, 
+              background: m.role === 'user' 
+                ? 'linear-gradient(135deg, #8B5CF6, #6366F1)' 
+                : m.isSuccess 
+                  ? 'rgba(16,185,129,0.15)' 
+                  : m.isError 
+                    ? 'rgba(239,68,68,0.15)' 
+                    : 'rgba(255,255,255,0.05)', 
+              border: m.role === 'ai' 
+                ? m.isSuccess 
+                  ? '1px solid rgba(16,185,129,0.3)' 
+                  : m.isError 
+                    ? '1px solid rgba(239,68,68,0.3)' 
+                    : '1px solid rgba(255,255,255,0.08)' 
+                : 'none', 
+              color: '#fff' 
+            }}>
+              {m.text}
+            </div>
           </div>
         ))}
-        {loading && <div style={{ display: 'flex' }}><div style={{ padding: '14px 18px', borderRadius: 18, background: 'rgba(255,255,255,0.05)', color: 'rgba(255,255,255,0.5)' }}>Thinking...</div></div>}
+        
+        {/* Loading indicator */}
+        {loading && (
+          <div style={{ display: 'flex' }}>
+            <div className="ai-typing" style={{ background: 'rgba(255,255,255,0.05)', borderRadius: 18, border: '1px solid rgba(255,255,255,0.08)' }}>
+              <span></span>
+              <span></span>
+              <span></span>
+            </div>
+          </div>
+        )}
+        
+        {/* Executing indicator */}
+        {executing && (
+          <div style={{ display: 'flex' }}>
+            <div style={{ padding: '14px 18px', borderRadius: 18, background: 'rgba(139,92,246,0.15)', border: '1px solid rgba(139,92,246,0.3)', color: '#8B5CF6', display: 'flex', alignItems: 'center', gap: 10, fontSize: 14 }}>
+              <Loader size={16} style={{ animation: 'spin 1s linear infinite' }} />
+              Processing transaction...
+            </div>
+          </div>
+        )}
+        
         <div ref={ref} />
       </div>
+      
+      {/* Quick Actions */}
       {msgs.length <= 2 && (
         <div style={{ padding: '0 16px 12px', display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-          {quickActions.map((a, i) => <button key={i} onClick={() => setInp(a.msg)} style={{ padding: '10px 16px', borderRadius: 20, background: 'rgba(255,255,255,0.05)', border: '1px solid rgba(255,255,255,0.08)', color: 'rgba(255,255,255,0.7)', fontSize: 13, cursor: 'pointer' }}>{a.label}</button>)}
+          {quickActions.map((a, i) => (
+            <button 
+              key={i} 
+              onClick={() => setInp(a.msg)} 
+              style={{ 
+                padding: '10px 16px', 
+                borderRadius: 20, 
+                background: 'rgba(255,255,255,0.05)', 
+                border: '1px solid rgba(255,255,255,0.08)', 
+                color: 'rgba(255,255,255,0.7)', 
+                fontSize: 13, 
+                cursor: 'pointer',
+                transition: 'all 0.2s'
+              }}
+            >
+              {a.label}
+            </button>
+          ))}
         </div>
       )}
+      
+      {/* Input */}
       <div style={{ padding: 16, borderTop: '1px solid rgba(255,255,255,0.06)', display: 'flex', gap: 12 }}>
-        <input value={inp} onChange={e => setInp(e.target.value)} onKeyDown={e => e.key === 'Enter' && send()} placeholder="Type your message..." style={{ flex: 1, padding: 16, borderRadius: 14, background: 'rgba(255,255,255,0.05)', border: '1px solid rgba(255,255,255,0.08)', color: '#fff', fontSize: 14, outline: 'none' }} />
-        <button onClick={send} disabled={!inp.trim() || loading} style={{ padding: '0 20px', borderRadius: 14, background: inp.trim() ? 'linear-gradient(135deg, #8B5CF6, #6366F1)' : 'rgba(255,255,255,0.05)', border: 'none', color: inp.trim() ? '#fff' : 'rgba(255,255,255,0.3)', cursor: 'pointer' }}><Send size={20} /></button>
+        <input 
+          value={inp} 
+          onChange={e => setInp(e.target.value)} 
+          onKeyDown={e => e.key === 'Enter' && send()} 
+          placeholder="Type your message..." 
+          disabled={loading || executing}
+          style={{ 
+            flex: 1, 
+            padding: 16, 
+            borderRadius: 14, 
+            background: 'rgba(255,255,255,0.05)', 
+            border: '1px solid rgba(255,255,255,0.08)', 
+            color: '#fff', 
+            fontSize: 14, 
+            outline: 'none',
+            opacity: (loading || executing) ? 0.5 : 1
+          }} 
+        />
+        <button 
+          onClick={send} 
+          disabled={!inp.trim() || loading || executing} 
+          style={{ 
+            padding: '0 20px', 
+            borderRadius: 14, 
+            background: inp.trim() && !loading && !executing ? 'linear-gradient(135deg, #8B5CF6, #6366F1)' : 'rgba(255,255,255,0.05)', 
+            border: 'none', 
+            color: inp.trim() && !loading && !executing ? '#fff' : 'rgba(255,255,255,0.3)', 
+            cursor: 'pointer' 
+          }}
+        >
+          <Send size={20} />
+        </button>
       </div>
     </div>
   );
@@ -465,7 +636,7 @@ const SERVICE_CATEGORIES = {
   education: { name: 'Education', services: [
     { id: 'education', name: 'Exam Pins', icon: GraduationCap, color: '#3B82F6', path: '/education' },
     { id: 'cbt', name: 'JAMB CBT', icon: null, emoji: '📝', color: '#8B5CF6', path: '/cbt' },
-    { id: 'studyhub', name: 'AI Study Hub', icon: Brain, color: '#10B981', path: null, special: 'studyhub' },
+    { id: 'studyhub', name: 'AI Study Hub', icon: Brain, color: '#10B981', path: '/studyhub', special: 'studyhub' },
   ]},
   others: { name: 'Others', services: [
     { id: 'giftcards', name: 'Gift Cards', icon: Gift, color: '#EC4899', path: '/giftcards' },
@@ -474,7 +645,7 @@ const SERVICE_CATEGORIES = {
 };
 
 export default function Dashboard() {
-  const { user } = useUser();
+  const { user, refreshUser } = useUser();
   const navigate = useNavigate();
   const [txs, setTxs] = useState([]);
   const [announcements, setAnnouncements] = useState([]);
@@ -486,11 +657,29 @@ export default function Dashboard() {
 
   useEffect(() => {
     injectStyles();
-    Promise.all([
-      api.get('/wallet/transactions').then(r => setTxs(r.data.transactions || [])),
-      api.get('/announcements').then(r => setAnnouncements(r.data.announcements || []))
-    ]).finally(() => setLoading(false));
+    loadData();
+  }, []);
+
+  useEffect(() => {
+    // Refresh transactions when balance changes
+    if (user?.balance !== undefined) {
+      api.get('/wallet/transactions').then(r => setTxs(r.data.transactions || []));
+    }
   }, [user?.balance]);
+
+  const loadData = async () => {
+    try {
+      const [txRes, annRes] = await Promise.all([
+        api.get('/wallet/transactions'),
+        api.get('/announcements')
+      ]);
+      setTxs(txRes.data.transactions || []);
+      setAnnouncements(annRes.data.announcements || []);
+    } catch (e) {
+      console.error('Load data error:', e);
+    }
+    setLoading(false);
+  };
 
   const copyAccountNumber = () => {
     if (user?.virtualAccount) {
@@ -501,9 +690,7 @@ export default function Dashboard() {
   };
 
   const handleServiceClick = (service) => {
-    if (service.special === 'studyhub') {
-      navigate('/studyhub');
-    } else if (service.path) {
+    if (service.path) {
       navigate(service.path);
     }
   };
@@ -642,7 +829,7 @@ export default function Dashboard() {
 
       <BottomNav active="dashboard" onAIClick={() => setShowAI(true)} />
       {showAI && <AIChat onClose={() => setShowAI(false)} />}
-      {showTransfer && <TransferModal onClose={() => setShowTransfer(false)} onSuccess={() => setTxs([])} />}
+      {showTransfer && <TransferModal onClose={() => setShowTransfer(false)} onSuccess={loadData} />}
     </div>
   );
 }
