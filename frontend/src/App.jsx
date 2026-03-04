@@ -25,6 +25,7 @@ import InternationalTopup from './pages/InternationalTopup';
 import Betting from './pages/Betting';
 import CBT from './pages/CBT';
 import StudyHub from './pages/StudyHub';
+
 /* =======================
    Constants & Helpers
 ======================= */
@@ -94,6 +95,69 @@ const ProtectedRoute = ({ children }) => {
 };
 
 /* =======================
+   Update Toast Component
+======================= */
+
+const UpdateToast = ({ onUpdate, onDismiss }) => (
+  <div style={{
+    position: 'fixed',
+    bottom: 20,
+    left: '50%',
+    transform: 'translateX(-50%)',
+    background: 'linear-gradient(135deg, #8B5CF6, #06B6D4)',
+    color: 'white',
+    padding: '16px 24px',
+    borderRadius: 16,
+    boxShadow: '0 10px 40px rgba(0,0,0,0.4)',
+    zIndex: 10000,
+    display: 'flex',
+    alignItems: 'center',
+    gap: 16,
+    fontFamily: 'system-ui, sans-serif',
+    maxWidth: '90%',
+    animation: 'slideUp 0.3s ease',
+  }}>
+    <span style={{ fontSize: 20 }}>🚀</span>
+    <span style={{ fontWeight: 500 }}>New update available!</span>
+    <button
+      onClick={onUpdate}
+      style={{
+        background: 'white',
+        color: '#8B5CF6',
+        border: 'none',
+        padding: '8px 16px',
+        borderRadius: 8,
+        fontWeight: 600,
+        cursor: 'pointer',
+        whiteSpace: 'nowrap',
+      }}
+    >
+      Update Now
+    </button>
+    <button
+      onClick={onDismiss}
+      style={{
+        background: 'transparent',
+        color: 'white',
+        border: 'none',
+        fontSize: 20,
+        cursor: 'pointer',
+        padding: '0 4px',
+        opacity: 0.8,
+      }}
+    >
+      ×
+    </button>
+    <style>{`
+      @keyframes slideUp {
+        from { opacity: 0; transform: translateX(-50%) translateY(20px); }
+        to { opacity: 1; transform: translateX(-50%) translateY(0); }
+      }
+    `}</style>
+  </div>
+);
+
+/* =======================
    Payment Callback
 ======================= */
 
@@ -142,6 +206,63 @@ export default function App() {
   const [loading, setLoading] = useState(true);
   const [user, setUser] = useState(null);
   const [maintenanceMode, setMaintenanceMode] = useState(false);
+  const [showUpdate, setShowUpdate] = useState(false);
+  const [newWorker, setNewWorker] = useState(null);
+
+  // Service Worker Registration & Update Handler
+  useEffect(() => {
+    if ('serviceWorker' in navigator) {
+      navigator.serviceWorker.register('/sw.js')
+        .then((registration) => {
+          console.log('✅ Service Worker registered:', registration.scope);
+
+          // Check for updates every 30 seconds
+          const updateInterval = setInterval(() => {
+            registration.update();
+            console.log('🔄 Checking for updates...');
+          }, 30000);
+
+          // Listen for new service worker
+          registration.addEventListener('updatefound', () => {
+            const installingWorker = registration.installing;
+            console.log('🆕 New Service Worker found, installing...');
+
+            installingWorker.addEventListener('statechange', () => {
+              if (installingWorker.state === 'installed') {
+                if (navigator.serviceWorker.controller) {
+                  // New version available - show toast
+                  console.log('🚀 New version available!');
+                  setNewWorker(installingWorker);
+                  setShowUpdate(true);
+                } else {
+                  // First install
+                  console.log('✅ Service Worker installed for the first time');
+                }
+              }
+            });
+          });
+
+          return () => clearInterval(updateInterval);
+        })
+        .catch((error) => {
+          console.log('❌ Service Worker registration failed:', error);
+        });
+
+      // Reload when new SW takes control
+      navigator.serviceWorker.addEventListener('controllerchange', () => {
+        console.log('🔄 New Service Worker activated, reloading...');
+        window.location.reload();
+      });
+    }
+  }, []);
+
+  // Handle update button click
+  const handleUpdate = () => {
+    if (newWorker) {
+      newWorker.postMessage('skipWaiting');
+    }
+    setShowUpdate(false);
+  };
 
   // Initial load + auth restore
   useEffect(() => {
@@ -243,6 +364,14 @@ export default function App() {
 
         {/* PWA Install Prompt */}
         <PWAInstallPrompt />
+
+        {/* Update Available Toast */}
+        {showUpdate && (
+          <UpdateToast 
+            onUpdate={handleUpdate} 
+            onDismiss={() => setShowUpdate(false)} 
+          />
+        )}
       </BrowserRouter>
     </UserContext.Provider>
   );

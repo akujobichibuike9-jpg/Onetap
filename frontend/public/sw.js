@@ -1,87 +1,109 @@
-const CACHE_NAME = 'onetap-v1';
+const CACHE_VERSION = 'v2.0.0'; // 🔴 INCREMENT THIS FOR EVERY DEPLOY
+const CACHE_NAME = `onetap-${CACHE_VERSION}`;
+
+// Only cache essential offline files
 const urlsToCache = [
-  '/',
-  '/index.html',
   '/offline.html',
   '/icons/web-app-manifest-192x192.png',
   '/icons/web-app-manifest-512x512.png',
   '/icons/favicon-96x96.png'
 ];
 
-// Install event - cache essential files
+// Install event - cache essential files only
 self.addEventListener('install', (event) => {
-  console.log('🔧 Service Worker: Installing...');
+  console.log(`⚡ Service Worker ${CACHE_VERSION}: Installing...`);
+  
   event.waitUntil(
     caches.open(CACHE_NAME)
       .then((cache) => {
-        console.log('🔧 Service Worker: Caching files');
+        console.log('⚡ Service Worker: Caching offline files');
         return cache.addAll(urlsToCache);
       })
-      .then(() => self.skipWaiting())
+      .then(() => {
+        console.log('⚡ Service Worker: Skip waiting, activate immediately');
+        return self.skipWaiting();
+      })
   );
 });
 
-// Activate event - clean up old caches
+// Activate event - delete ALL old caches immediately
 self.addEventListener('activate', (event) => {
-  console.log('🔧 Service Worker: Activated');
+  console.log(`⚡ Service Worker ${CACHE_VERSION}: Activating...`);
+  
   event.waitUntil(
-    caches.keys().then((cacheNames) => {
-      return Promise.all(
-        cacheNames.map((cacheName) => {
-          if (cacheName !== CACHE_NAME) {
-            console.log('🔧 Service Worker: Clearing old cache');
-            return caches.delete(cacheName);
-          }
-        })
-      );
-    }).then(() => self.clients.claim())
+    caches.keys()
+      .then((cacheNames) => {
+        return Promise.all(
+          cacheNames.map((cacheName) => {
+            if (cacheName !== CACHE_NAME) {
+              console.log('⚡ Service Worker: Deleting old cache:', cacheName);
+              return caches.delete(cacheName);
+            }
+          })
+        );
+      })
+      .then(() => {
+        console.log('⚡ Service Worker: Taking control of all clients');
+        return self.clients.claim();
+      })
   );
 });
 
-// Fetch event - serve from cache, fallback to network
+// Fetch event - NETWORK FIRST STRATEGY
 self.addEventListener('fetch', (event) => {
   // Skip non-GET requests
   if (event.request.method !== 'GET') return;
   
-  // Skip API requests (always go to network)
+  // Skip API requests - always go to network
   if (event.request.url.includes('/api/')) return;
   
+  // Skip chrome-extension and other non-http requests
+  if (!event.request.url.startsWith('http')) return;
+
   event.respondWith(
-    caches.match(event.request)
+    fetch(event.request)
       .then((response) => {
-        // Return cached version or fetch from network
-        if (response) {
-          return response;
+        if (response && response.status === 200) {
+          const responseClone = response.clone();
+          caches.open(CACHE_NAME).then((cache) => {
+            cache.put(event.request, responseClone);
+          });
         }
-        
-        return fetch(event.request)
-          .then((response) => {
-            // Don't cache non-successful responses
-            if (!response || response.status !== 200 || response.type !== 'basic') {
-              return response;
+        return response;
+      })
+      .catch(() => {
+        return caches.match(event.request)
+          .then((cachedResponse) => {
+            if (cachedResponse) {
+              return cachedResponse;
             }
             
-            // Clone the response
-            const responseToCache = response.clone();
-            
-            caches.open(CACHE_NAME)
-              .then((cache) => {
-                cache.put(event.request, responseToCache);
-              });
-            
-            return response;
-          })
-          .catch(() => {
-            // If offline and requesting a page, show offline page
             if (event.request.mode === 'navigate') {
               return caches.match('/offline.html');
             }
+            
+            return new Response('Offline', { status: 503, statusText: 'Offline' });
           });
       })
   );
 });
 
-// Handle push notifications (for future use)
+// Listen for messages from the app
+self.addEventListener('message', (event) => {
+  console.log('⚡ Service Worker: Received message:', event.data);
+  
+  if (event.data === 'skipWaiting') {
+    self.skipWaiting();
+  }
+  
+  if (event.data === 'clearCache') {
+    caches.keys().then((names) => {
+      names.forEach((name) => caches.delete(name));
+    });
+  }
+});
+
+// Handle push notifications
 self.addEventListener('push', (event) => {
   const options = {
     body: event.data ? event.data.text() : 'New notification from OneTap',
@@ -106,3 +128,5 @@ self.addEventListener('notificationclick', (event) => {
     clients.openWindow('/')
   );
 });
+
+console.log(`⚡ Service Worker ${CACHE_VERSION} loaded`);
