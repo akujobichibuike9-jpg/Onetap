@@ -916,6 +916,8 @@ const allowedOrigins = [
   'https://www.onetap-eight.vercel.app',
   'https://payengine.uk',
   'https://www.payengine.uk',
+   'https://onetapng.com',
+    'https://www.onetapng.com',
   // Add your production domain here
   process.env.FRONTEND_URL
 ].filter(Boolean);
