@@ -294,13 +294,13 @@ export default function CBT() {
         setResults(res.data);
         setResultId(res.data.resultId);
         
-        // Save to local memory for AI tutor
+        // Save to local memory for AI tutor - FIXED: Use correct field names
         addExamToMemory({
           subjects: selectedSubjects,
           scores: res.data.scores,
-          totalCorrect: res.data.totalScore,
-          totalAnswered: res.data.totalQuestions,
-          jambScore: res.data.estimatedJamb,
+          totalCorrect: res.data.totalCorrect,      // FIXED: was totalScore
+          totalAnswered: res.data.totalAnswered,    // FIXED: was totalQuestions
+          jambScore: res.data.jambScore,            // FIXED: was estimatedJamb
           timeUsed
         });
         
@@ -357,8 +357,9 @@ export default function CBT() {
     
     try {
       const memory = getTutorMemory();
+      // FIXED: Use correct field name jambScore instead of estimatedJamb
       const context = results 
-        ? `Current exam scores: ${Object.entries(results.scores).map(([s, d]) => `${s}: ${d.correct}/${d.expected}`).join(', ')}. JAMB Score: ${results.estimatedJamb}/400.`
+        ? `Current exam scores: ${Object.entries(results.scores).map(([s, d]) => `${s}: ${d.correct}/${d.expected}`).join(', ')}. JAMB Score: ${results.jambScore}/400.`
         : '';
       
       const res = await api.post('/cbt/chat', { 
@@ -444,6 +445,7 @@ export default function CBT() {
           {balance < CBT_PRICE && <button onClick={() => navigate('/fund')} style={{ width: '100%', marginTop: 12, background: 'none', border: `1px solid ${theme.primary}`, borderRadius: 12, padding: 14, color: theme.primary, fontWeight: 600, cursor: 'pointer' }}>Fund Wallet</button>}
         </div>
       </div>
+      
     </div>
   );
 
@@ -676,12 +678,12 @@ export default function CBT() {
     );
   }
 
-  // RESULTS - Fixed calculation
+  // RESULTS - FIXED: Using correct field names from backend
   if (screen === 'results' && results) {
-    // Calculate JAMB score: correct answers * 2.222 (since 180 questions = 400 marks)
-    const correctAnswers = results.totalScore || 0;
-    const jambScore = results.estimatedJamb || Math.round(correctAnswers * MARKS_PER_QUESTION);
-    const percentage = Math.round((jambScore / TOTAL_JAMB_SCORE) * 100); // Percentage of 400
+    // FIXED: Use correct field names from backend response
+    const correctAnswers = results.totalCorrect || 0;                    // FIXED: was results.totalScore
+    const jambScore = results.jambScore || Math.round(correctAnswers * MARKS_PER_QUESTION);  // FIXED: was results.estimatedJamb
+    const percentage = results.percentage || Math.round((jambScore / TOTAL_JAMB_SCORE) * 100);
     
     return (
       <div style={{ minHeight: '100vh', background: theme.bg }}>
@@ -721,7 +723,7 @@ export default function CBT() {
               </div>
               <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 10 }}>
                 <span style={{ color: theme.textMuted, fontSize: 14 }}>Questions Answered</span>
-                <span style={{ fontWeight: 600, color: theme.text }}>{results.totalQuestions} / {TOTAL_QUESTIONS}</span>
+                <span style={{ fontWeight: 600, color: theme.text }}>{results.totalAnswered || 0} / {TOTAL_QUESTIONS}</span>
               </div>
               <div style={{ display: 'flex', justifyContent: 'space-between' }}>
                 <span style={{ color: theme.textMuted, fontSize: 14 }}>Time Used</span>
