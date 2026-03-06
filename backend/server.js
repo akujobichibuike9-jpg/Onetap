@@ -266,6 +266,43 @@ async function initDB() {
       )
     `);
     await c.query(`INSERT INTO settings (key, value) VALUES ('pricing', '{"vtu_markup":2,"kyc_profit":50}') ON CONFLICT (key) DO NOTHING`);
+
+    // CBT Tables
+    await c.query(`
+      CREATE TABLE IF NOT EXISTS cbt_access (
+        id SERIAL PRIMARY KEY,
+        user_id INTEGER REFERENCES users(id),
+        amount_paid DECIMAL(10,2),
+        reference VARCHAR(100),
+        purchased_at TIMESTAMP DEFAULT NOW()
+      )
+    `);
+    
+    await c.query(`
+      CREATE TABLE IF NOT EXISTS cbt_sessions (
+        id SERIAL PRIMARY KEY,
+        session_id VARCHAR(255) UNIQUE,
+        user_id INTEGER,
+        correct_answers JSONB,
+        subjects JSONB,
+        created_at TIMESTAMP DEFAULT NOW()
+      )
+    `);
+    
+    await c.query(`
+      CREATE TABLE IF NOT EXISTS cbt_results (
+        id SERIAL PRIMARY KEY,
+        user_id INTEGER REFERENCES users(id),
+        subjects JSONB,
+        answers JSONB,
+        scores JSONB,
+        total_score INTEGER,
+        total_questions INTEGER,
+        time_used INTEGER,
+        created_at TIMESTAMP DEFAULT NOW()
+      )
+    `);
+    
     console.log('✅ Database: Ready');
   } catch (e) {
     console.error('❌ DB Error:', e.message);
@@ -307,12 +344,11 @@ const getPricing = async () => {
       giftcard_markup: 5,
       international_markup: 5,
       betting_markup: 0,
-      kyc_profit: 50,
-      cbt_price: 1500
+      kyc_profit: 50
     };
     return { ...defaults, ...(r.rows[0]?.value || {}) };
   } catch (e) {
-    return { airtime_markup: 2, data_markup: 2, electricity_markup: 0, cable_markup: 0, education_markup: 0, giftcard_markup: 5, international_markup: 5, betting_markup: 0, kyc_profit: 50, cbt_price: 1500 };
+    return { airtime_markup: 2, data_markup: 2, electricity_markup: 0, cable_markup: 0, education_markup: 0, giftcard_markup: 5, international_markup: 5, betting_markup: 0, kyc_profit: 50 };
   }
 };
 
@@ -565,7 +601,7 @@ async function convertToNGN(amount, fromCurrency = 'USD') {
 const getSystemStatus = async () => {
   try {
     const r = await pool.query("SELECT value FROM settings WHERE key='system'");
-    return r.rows[0]?.value || { 
+    const defaults = { 
       maintenance_mode: false, 
       payment_enabled: true,
       airtime_enabled: true,
@@ -577,10 +613,14 @@ const getSystemStatus = async () => {
       giftcards_enabled: true,
       international_enabled: true,
       betting_enabled: true,
-      cbt_enabled: true
+      welcome_bonus_enabled: false,
+      welcome_bonus_amount: 0,
+      funding_bonus_enabled: false,
+      funding_bonus_percent: 0
     };
+    return { ...defaults, ...(r.rows[0]?.value || {}) };
   } catch (e) {
-    return { maintenance_mode: false, payment_enabled: true, education_enabled: true, giftcards_enabled: true, betting_enabled: true, cbt_enabled: true };
+    return { maintenance_mode: false, payment_enabled: true, education_enabled: true, giftcards_enabled: true, betting_enabled: true, welcome_bonus_enabled: false, welcome_bonus_amount: 0, funding_bonus_enabled: false, funding_bonus_percent: 0 };
   }
 };
 
@@ -916,8 +956,6 @@ const allowedOrigins = [
   'https://www.onetap-eight.vercel.app',
   'https://payengine.uk',
   'https://www.payengine.uk',
-   'https://onetapng.com',
-    'https://www.onetapng.com',
   // Add your production domain here
   process.env.FRONTEND_URL
 ].filter(Boolean);
@@ -1023,17 +1061,38 @@ app.post('/api/webhook/monnify', express.raw({ type: 'application/json' }), asyn
       const user = userResult.rows[0];
       console.log(`👤 User found: ${user.email} (ID: ${user.id})`);
       
-      // Credit wallet
+      // Check for funding bonus
+      let bonusAmount = 0;
+      let bonusPercent = 0;
+      try {
+        const systemSettings = await pool.query("SELECT value FROM settings WHERE key = 'system'");
+        if (systemSettings.rows.length > 0) {
+          const settings = systemSettings.rows[0].value;
+          if (settings.funding_bonus_enabled && settings.funding_bonus_percent > 0) {
+            bonusPercent = parseFloat(settings.funding_bonus_percent);
+            bonusAmount = amount * (bonusPercent / 100);
+            console.log(`🎁 Funding bonus: ${bonusPercent}% = ₦${bonusAmount.toFixed(2)}`);
+          }
+        }
+      } catch (e) {
+        console.log('⚠️ Could not check funding bonus settings:', e.message);
+      }
+      
+      const totalCredit = amount + bonusAmount;
+      
+      // Credit wallet with total amount (original + bonus)
       const result = await creditWallet(
         user.id,
-        amount,
+        totalCredit,
         'funding',
-        `Bank Transfer - ${payerBank}`,
-        { monnifyRef: transactionRef, paymentMethod: 'bank_transfer', payerBank }
+        bonusAmount > 0 
+          ? `Bank Transfer - ${payerBank} (includes ${bonusPercent}% bonus: +₦${bonusAmount.toFixed(0)})`
+          : `Bank Transfer - ${payerBank}`,
+        { monnifyRef: transactionRef, paymentMethod: 'bank_transfer', payerBank, originalAmount: amount, bonusAmount, bonusPercent }
       );
       
       if (result.success) {
-        console.log(`✅ Wallet credited! New balance: ₦${result.newBalance}`);
+        console.log(`✅ Wallet credited! Amount: ₦${amount}${bonusAmount > 0 ? ` + ₦${bonusAmount.toFixed(0)} bonus` : ''} = ₦${totalCredit.toFixed(0)} | New balance: ₦${result.newBalance}`);
         return res.json({ success: true, message: 'Wallet credited' });
       } else {
         console.log('❌ Failed to credit wallet:', result.error);
@@ -1052,7 +1111,7 @@ app.post('/api/webhook/monnify', express.raw({ type: 'application/json' }), asyn
 });
 
 app.use(express.json({ limit: '10mb' }));
-app.set('trust proxy', false);
+app.set('trust proxy', 1);
 
 // Log all requests
 app.use((req, res, next) => {
@@ -1271,10 +1330,25 @@ app.post('/api/auth/register', authLimiter, async (req, res) => {
     // Hash password
     const hash = await bcrypt.hash(password, 12);
     
-    // Create user
+    // Check welcome bonus settings
+    let welcomeBonus = 0;
+    try {
+      const systemSettings = await pool.query("SELECT value FROM settings WHERE key = 'system'");
+      if (systemSettings.rows.length > 0) {
+        const settings = systemSettings.rows[0].value;
+        if (settings.welcome_bonus_enabled && settings.welcome_bonus_amount > 0) {
+          welcomeBonus = parseFloat(settings.welcome_bonus_amount);
+          console.log('🎁 Welcome bonus enabled:', welcomeBonus);
+        }
+      }
+    } catch (e) {
+      console.log('⚠️ Could not check welcome bonus settings:', e.message);
+    }
+    
+    // Create user (with welcome bonus if applicable)
     const r = await pool.query(
-      'INSERT INTO users (first_name, last_name, email, phone, password_hash) VALUES ($1,$2,$3,$4,$5) RETURNING *',
-      [firstName.trim(), lastName.trim(), email.toLowerCase().trim(), phone.trim(), hash]
+      'INSERT INTO users (first_name, last_name, email, phone, password_hash, balance) VALUES ($1,$2,$3,$4,$5,$6) RETURNING *',
+      [firstName.trim(), lastName.trim(), email.toLowerCase().trim(), phone.trim(), hash, welcomeBonus]
     );
     
     const u = r.rows[0];
@@ -1282,8 +1356,22 @@ app.post('/api/auth/register', authLimiter, async (req, res) => {
     
     await logActivity(u.id, 'register', req);
     
+    // If welcome bonus was applied, record the transaction
+    if (welcomeBonus > 0) {
+      const bonusRef = 'WB' + Date.now() + crypto.randomBytes(3).toString('hex').toUpperCase();
+      await pool.query(
+        'INSERT INTO transactions (user_id, type, category, amount, description, status, reference, balance_before, balance_after) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)',
+        [u.id, 'credit', 'bonus', welcomeBonus, 'Welcome Bonus - New Account', 'completed', bonusRef, 0, welcomeBonus]
+      );
+      console.log('🎁 Welcome bonus credited:', u.email, '₦' + welcomeBonus);
+    }
+    
     console.log('✅ User registered:', u.email);
-    res.json({ token, user: { id: u.id, name: `${u.first_name} ${u.last_name}`, email: u.email, phone: u.phone, balance: 0, status: u.status } });
+    res.json({ 
+      token, 
+      user: { id: u.id, name: `${u.first_name} ${u.last_name}`, email: u.email, phone: u.phone, balance: parseFloat(u.balance), status: u.status },
+      welcomeBonus: welcomeBonus > 0 ? welcomeBonus : undefined
+    });
   } catch (e) {
     console.error('❌ Register error:', e.message);
     res.status(500).json({ error: 'Registration failed: ' + e.message });
@@ -1554,21 +1642,53 @@ app.post('/api/wallet/fund/test', auth, async (req, res) => {
       return res.status(400).json({ error: 'Maximum test amount is ₦100,000' });
     }
     
-    const result = await creditWallet(req.user.id, parseFloat(amount), 'funding', `Test wallet funding - ₦${amount}`);
+    const fundAmount = parseFloat(amount);
+    
+    // Check for funding bonus
+    let bonusAmount = 0;
+    let bonusPercent = 0;
+    try {
+      const systemSettings = await pool.query("SELECT value FROM settings WHERE key = 'system'");
+      if (systemSettings.rows.length > 0) {
+        const settings = systemSettings.rows[0].value;
+        if (settings.funding_bonus_enabled && settings.funding_bonus_percent > 0) {
+          bonusPercent = parseFloat(settings.funding_bonus_percent);
+          bonusAmount = fundAmount * (bonusPercent / 100);
+          console.log(`🎁 Funding bonus: ${bonusPercent}% = ₦${bonusAmount.toFixed(2)}`);
+        }
+      }
+    } catch (e) {
+      console.log('⚠️ Could not check funding bonus settings:', e.message);
+    }
+    
+    const totalCredit = fundAmount + bonusAmount;
+    
+    const result = await creditWallet(
+      req.user.id, 
+      totalCredit, 
+      'funding', 
+      bonusAmount > 0 
+        ? `Test wallet funding - ₦${fundAmount} (includes ${bonusPercent}% bonus: +₦${bonusAmount.toFixed(0)})`
+        : `Test wallet funding - ₦${fundAmount}`,
+      { originalAmount: fundAmount, bonusAmount, bonusPercent }
+    );
     
     if (!result.success) {
       console.log('💰 Funding failed:', result.error);
       return res.status(400).json({ error: result.error });
     }
     
-    await logActivity(req.user.id, 'test_fund', req, { amount });
+    await logActivity(req.user.id, 'test_fund', req, { amount: fundAmount, bonus: bonusAmount });
     
-    console.log(`💰 Funded ₦${amount} → New balance: ₦${result.newBalance}`);
+    console.log(`💰 Funded ₦${fundAmount}${bonusAmount > 0 ? ` + ₦${bonusAmount.toFixed(0)} bonus` : ''} = ₦${totalCredit.toFixed(0)} → New balance: ₦${result.newBalance}`);
     res.json({ 
       success: true, 
-      message: `₦${parseFloat(amount).toLocaleString()} added to your wallet!`, 
+      message: bonusAmount > 0 
+        ? `₦${fundAmount.toLocaleString()} + ₦${bonusAmount.toFixed(0)} bonus added to your wallet!`
+        : `₦${fundAmount.toLocaleString()} added to your wallet!`, 
       reference: result.reference, 
-      newBalance: result.newBalance 
+      newBalance: result.newBalance,
+      bonus: bonusAmount > 0 ? { percent: bonusPercent, amount: bonusAmount } : undefined
     });
   } catch (e) {
     console.error('💰 Fund error:', e.message);
@@ -1730,17 +1850,45 @@ app.post('/api/webhook/monnify/test', auth, async (req, res) => {
     
     console.log(`\n🧪 TEST WEBHOOK: Simulating ₦${testAmount} deposit for user ${req.user.id}`);
     
+    // Check for funding bonus
+    let bonusAmount = 0;
+    let bonusPercent = 0;
+    try {
+      const systemSettings = await pool.query("SELECT value FROM settings WHERE key = 'system'");
+      if (systemSettings.rows.length > 0) {
+        const settings = systemSettings.rows[0].value;
+        if (settings.funding_bonus_enabled && settings.funding_bonus_percent > 0) {
+          bonusPercent = parseFloat(settings.funding_bonus_percent);
+          bonusAmount = testAmount * (bonusPercent / 100);
+          console.log(`🎁 Funding bonus: ${bonusPercent}% = ₦${bonusAmount.toFixed(2)}`);
+        }
+      }
+    } catch (e) {
+      console.log('⚠️ Could not check funding bonus settings:', e.message);
+    }
+    
+    const totalCredit = testAmount + bonusAmount;
+    
     const result = await creditWallet(
       req.user.id,
-      testAmount,
+      totalCredit,
       'funding',
-      'Test Bank Transfer - Webhook Test',
-      { monnifyRef: `TEST-${Date.now()}`, paymentMethod: 'test' }
+      bonusAmount > 0 
+        ? `Test Bank Transfer - Webhook Test (includes ${bonusPercent}% bonus: +₦${bonusAmount.toFixed(0)})`
+        : 'Test Bank Transfer - Webhook Test',
+      { monnifyRef: `TEST-${Date.now()}`, paymentMethod: 'test', originalAmount: testAmount, bonusAmount, bonusPercent }
     );
     
     if (result.success) {
-      console.log(`🧪 Test successful! New balance: ₦${result.newBalance}`);
-      res.json({ success: true, message: `Test deposit of ₦${testAmount} successful`, newBalance: result.newBalance });
+      console.log(`🧪 Test successful! Amount: ₦${testAmount}${bonusAmount > 0 ? ` + ₦${bonusAmount.toFixed(0)} bonus` : ''} = ₦${totalCredit.toFixed(0)} | New balance: ₦${result.newBalance}`);
+      res.json({ 
+        success: true, 
+        message: bonusAmount > 0 
+          ? `Test deposit of ₦${testAmount} + ₦${bonusAmount.toFixed(0)} bonus successful`
+          : `Test deposit of ₦${testAmount} successful`, 
+        newBalance: result.newBalance,
+        bonus: bonusAmount > 0 ? { percent: bonusPercent, amount: bonusAmount } : undefined
+      });
     } else {
       res.status(400).json({ error: result.error });
     }
@@ -3027,524 +3175,6 @@ app.post('/api/betting/fund', auth, checkMaintenance, checkPayments, checkServic
 });
 
 // ===========================================
-// JAMB CBT PRACTICE FEATURE (Local Question Bank)
-// ===========================================
-
-// Import local question bank - using dynamic import for ES modules
-import { createRequire } from 'module';
-const require = createRequire(import.meta.url);
-const { CBT_QUESTIONS, getRandomQuestions, getExamQuestions, calculateJambScore } = require('./cbt-questions.cjs');
-
-// CBT Configuration
-const CBT_PRICE = 2000; // ₦2,000 for CBT access
-const EXAM_DURATION = 7200; // 2 hours in seconds
-const ENGLISH_QUESTIONS = 60; // English is compulsory
-const OTHER_SUBJECT_QUESTIONS = 40; // Other 3 subjects
-const TOTAL_QUESTIONS = ENGLISH_QUESTIONS + (OTHER_SUBJECT_QUESTIONS * 3); // 180
-const MARKS_PER_QUESTION = 400 / TOTAL_QUESTIONS; // ≈ 2.222
-
-// Subject configuration
-const CBT_SUBJECTS = {
-  'use-of-english': { name: 'Use of English', questions: 60, required: true },
-  'mathematics': { name: 'Mathematics', questions: 40 },
-  'physics': { name: 'Physics', questions: 40 },
-  'chemistry': { name: 'Chemistry', questions: 40 },
-  'biology': { name: 'Biology', questions: 40 },
-  'government': { name: 'Government', questions: 40 },
-  'literature-in-english': { name: 'Literature', questions: 40 },
-  'accounting': { name: 'Accounting', questions: 40 },
-  'commerce': { name: 'Commerce', questions: 40 },
-  'geography': { name: 'Geography', questions: 40 },
-  'computer-studies': { name: 'Computer Studies', questions: 40 },
-};
-
-// Store exam sessions in memory (in production, use Redis)
-const examSessions = new Map();
-
-// Cleanup old sessions periodically
-setInterval(() => {
-  const now = Date.now();
-  for (const [key, session] of examSessions) {
-    if (now - session.startedAt > 3 * 60 * 60 * 1000) { // 3 hours
-      examSessions.delete(key);
-    }
-  }
-}, 30 * 60 * 1000); // Every 30 minutes
-
-// Check CBT access
-app.get('/api/cbt/access', auth, async (req, res) => {
-  try {
-    const result = await pool.query('SELECT * FROM cbt_access WHERE user_id = $1', [req.user.id]);
-    if (result.rows.length > 0) {
-      const access = result.rows[0];
-      return res.json({ 
-        hasAccess: !access.expires_at || new Date(access.expires_at) > new Date(), 
-        purchasedAt: access.purchased_at 
-      });
-    }
-    res.json({ hasAccess: false });
-  } catch (e) {
-    console.error('CBT access error:', e);
-    res.status(500).json({ error: 'Failed to check access' });
-  }
-});
-
-// Purchase CBT access
-app.post('/api/cbt/purchase', auth, transactionLimiter, async (req, res) => {
-  try {
-    const existing = await pool.query('SELECT * FROM cbt_access WHERE user_id = $1', [req.user.id]);
-    if (existing.rows.length > 0) return res.json({ success: true, message: 'Already have access' });
-    
-    const cbtPrice = CBT_PRICE;
-    
-    if (parseFloat(req.user.balance) < cbtPrice) {
-      return res.status(400).json({ error: `Insufficient balance. Need ₦${cbtPrice.toLocaleString()}` });
-    }
-    
-    const debit = await debitWallet(req.user.id, cbtPrice, 'cbt', 'JAMB CBT Premium Access', { type: 'cbt_access' }, 0);
-    if (!debit.success) return res.status(400).json({ error: debit.error });
-    
-    await pool.query('INSERT INTO cbt_access (user_id, amount_paid, reference) VALUES ($1, $2, $3)', 
-      [req.user.id, cbtPrice, debit.reference]);
-    await logActivity(req.user.id, 'purchase_cbt_access', req, { amount: cbtPrice });
-    
-    res.json({ success: true, message: 'CBT access purchased!', newBalance: debit.newBalance });
-  } catch (e) {
-    console.error('CBT purchase error:', e);
-    res.status(500).json({ error: 'Purchase failed' });
-  }
-});
-
-// Start CBT exam
-app.post('/api/cbt/start', auth, async (req, res) => {
-  try {
-    const { subjects } = req.body;
-    
-    // Validate subjects
-    if (!subjects || !Array.isArray(subjects) || subjects.length !== 4) {
-      return res.status(400).json({ error: 'Must select exactly 4 subjects (English + 3 others)' });
-    }
-    
-    // English must be included
-    if (!subjects.includes('use-of-english')) {
-      return res.status(400).json({ error: 'Use of English is compulsory' });
-    }
-    
-    // Check CBT access
-    const access = await pool.query('SELECT * FROM cbt_access WHERE user_id = $1', [req.user.id]);
-    if (access.rows.length === 0) {
-      return res.status(403).json({ error: 'CBT access required. Please purchase access first.' });
-    }
-    
-    console.log(`\n📚 CBT EXAM START - User ${req.user.id}`);
-    console.log(`📚 Subjects: ${subjects.join(', ')}`);
-    
-    // Get randomized questions from local bank
-    const examQuestions = {};
-    const correctAnswers = {};
-    let totalQuestionCount = 0;
-    
-    for (const subject of subjects) {
-      const config = CBT_SUBJECTS[subject];
-      if (!config) {
-        console.warn(`📚 Unknown subject: ${subject}`);
-        continue;
-      }
-      
-      const questionCount = subject === 'use-of-english' ? ENGLISH_QUESTIONS : OTHER_SUBJECT_QUESTIONS;
-      const questions = getRandomQuestions(subject, questionCount);
-      
-      if (questions.length === 0) {
-        console.warn(`📚 No questions available for: ${subject}`);
-        continue;
-      }
-      
-      // Store correct answers separately (don't send to client)
-      correctAnswers[subject] = {};
-      examQuestions[subject] = questions.map(q => {
-        correctAnswers[subject][q.id] = q.answer;
-        // Return question without answer
-        return {
-          id: q.id,
-          question: q.question,
-          options: q.options
-        };
-      });
-      
-      totalQuestionCount += questions.length;
-      console.log(`📚 ${subject}: ${questions.length} questions loaded`);
-    }
-    
-    if (totalQuestionCount === 0) {
-      return res.status(500).json({ error: 'Failed to load questions. Please try again.' });
-    }
-    
-    // Create exam session
-    const examSessionId = `exam_${req.user.id}_${Date.now()}_${Math.random().toString(36).substr(2, 6)}`;
-    examSessions.set(examSessionId, {
-      userId: req.user.id,
-      correctAnswers,
-      subjects,
-      startedAt: Date.now(),
-      totalQuestions: totalQuestionCount
-    });
-    
-    console.log(`📚 Exam ready: ${totalQuestionCount} questions, Session: ${examSessionId.slice(-10)}`);
-    
-    res.json({ 
-      success: true, 
-      examSessionId, 
-      questions: examQuestions, 
-      totalTime: EXAM_DURATION, 
-      startedAt: new Date().toISOString() 
-    });
-  } catch (e) {
-    console.error('CBT start error:', e);
-    res.status(500).json({ error: 'Failed to start exam' });
-  }
-});
-
-// Submit CBT exam
-app.post('/api/cbt/submit', auth, async (req, res) => {
-  try {
-    const { examSessionId, subjects, answers, timeUsed } = req.body;
-    
-    if (!answers || typeof answers !== 'object') {
-      return res.status(400).json({ error: 'Invalid submission' });
-    }
-    
-    // Get correct answers from session
-    let correctAnswers = {};
-    let sessionSubjects = subjects || Object.keys(answers);
-    
-    if (examSessionId && examSessions.has(examSessionId)) {
-      const session = examSessions.get(examSessionId);
-      correctAnswers = session.correctAnswers;
-      sessionSubjects = session.subjects;
-      examSessions.delete(examSessionId); // Clear session after submit
-    } else {
-      console.warn('📚 No session found, using answer key from question bank');
-      // Fallback: get answers from question bank
-      for (const subject of Object.keys(answers)) {
-        const questions = CBT_QUESTIONS[subject] || [];
-        correctAnswers[subject] = {};
-        questions.forEach((q, idx) => {
-          correctAnswers[subject][`${subject}-fallback-${idx}`] = q.answer;
-        });
-      }
-    }
-    
-    // Calculate scores - IMPORTANT: track expected questions per subject
-    const scores = {};
-    let totalCorrect = 0;
-    let totalAnswered = 0;
-    let totalExpected = 0; // Should be 180 for full JAMB
-    
-    for (const subject of sessionSubjects) {
-      const subjectAnswers = answers[subject] || {};
-      const correct = correctAnswers[subject] || {};
-      let subjectCorrect = 0;
-      const answeredCount = Object.keys(subjectAnswers).length;
-      
-      // Expected questions: 60 for English, 40 for others
-      const expectedQuestions = subject === 'use-of-english' ? ENGLISH_QUESTIONS : OTHER_SUBJECT_QUESTIONS;
-      
-      for (const [qId, userAnswer] of Object.entries(subjectAnswers)) {
-        if (correct[qId] === userAnswer) {
-          subjectCorrect++;
-        }
-      }
-      
-      scores[subject] = { 
-        correct: subjectCorrect, 
-        answered: answeredCount,
-        expected: expectedQuestions,
-        percentage: Math.round((subjectCorrect / expectedQuestions) * 100)
-      };
-      
-      totalCorrect += subjectCorrect;
-      totalAnswered += answeredCount;
-      totalExpected += expectedQuestions;
-    }
-    
-    // Calculate JAMB score: (correct answers / total expected) * 400
-    // OR simply: correct * 2.222 (since 400/180 ≈ 2.222)
-    const estimatedJamb = Math.round(totalCorrect * MARKS_PER_QUESTION);
-    
-    // Save result to database
-    const result = await pool.query(
-      'INSERT INTO cbt_results (user_id, subjects, answers, scores, total_score, total_questions, time_used) VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id',
-      [req.user.id, JSON.stringify(sessionSubjects), JSON.stringify(answers), JSON.stringify(scores), totalCorrect, totalAnswered, timeUsed || 0]
-    );
-    
-    console.log(`📚 CBT RESULT: ${totalCorrect}/${totalExpected} correct (${totalAnswered} answered) = ${estimatedJamb}/400`);
-    
-    res.json({ 
-      success: true, 
-      resultId: result.rows[0].id, 
-      scores, 
-      totalScore: totalCorrect,
-      totalQuestions: totalAnswered,
-      totalExpected: totalExpected,
-      estimatedJamb,
-      marksPerQuestion: MARKS_PER_QUESTION.toFixed(3),
-      timeUsed 
-    });
-  } catch (e) {
-    console.error('CBT submit error:', e);
-    res.status(500).json({ error: 'Submit failed' });
-  }
-});
-
-// AI Analysis of CBT results
-app.post('/api/cbt/analyse', auth, aiLimiter, async (req, res) => {
-  console.log('📊 CBT Analyse endpoint called');
-  try {
-    const { resultId, studentHistory } = req.body;
-    console.log('  - Result ID:', resultId);
-    console.log('  - OpenAI Key exists:', !!OPENAI_API_KEY);
-    
-    const exam = await pool.query('SELECT * FROM cbt_results WHERE id = $1 AND user_id = $2', [resultId, req.user.id]);
-    
-    if (exam.rows.length === 0) {
-      return res.status(404).json({ error: 'Result not found' });
-    }
-    
-    const result = exam.rows[0];
-    const scores = typeof result.scores === 'string' ? JSON.parse(result.scores) : result.scores;
-    const subjects = typeof result.subjects === 'string' ? JSON.parse(result.subjects) : result.subjects;
-    
-    // Build analysis details
-    const details = Object.entries(scores).map(([subj, data]) => {
-      const config = CBT_SUBJECTS[subj];
-      const expected = data.expected || (subj === 'use-of-english' ? 60 : 40);
-      const answered = data.answered || data.total || 0;
-      const pct = data.percentage || Math.round((data.correct / expected) * 100);
-      return `${config?.name || subj}: ${data.correct}/${expected} correct (answered ${answered}/${expected}, ${pct}%)`;
-    }).join('\n');
-    
-    const totalCorrect = result.total_score;
-    const totalAnswered = result.total_questions;
-    const totalExpected = TOTAL_QUESTIONS; // 180
-    const jambScore = Math.round(totalCorrect * MARKS_PER_QUESTION);
-    const percentage = Math.round((jambScore / 400) * 100);
-    
-    // Include student history context if available
-    let historyContext = '';
-    if (studentHistory) {
-      if (studentHistory.previousExams?.length > 1) {
-        const prevScores = studentHistory.previousExams.slice(1, 4).map(e => e.jambScore || 0);
-        if (prevScores.length > 0) {
-          const avgPrev = Math.round(prevScores.reduce((a, b) => a + b, 0) / prevScores.length);
-          historyContext += `\nPREVIOUS PERFORMANCE: Average JAMB score: ${avgPrev}/400.`;
-          const improvement = jambScore - avgPrev;
-          historyContext += improvement > 0 ? ` This exam shows +${improvement} improvement!` : improvement < 0 ? ` This is ${Math.abs(improvement)} points below their average.` : '';
-        }
-      }
-      if (studentHistory.strengths?.length > 0) {
-        historyContext += `\nHISTORICAL STRENGTHS: ${studentHistory.strengths.join(', ')}.`;
-      }
-      if (studentHistory.weaknesses?.length > 0) {
-        historyContext += `\nAREAS CONSISTENTLY NEEDING WORK: ${studentHistory.weaknesses.join(', ')}.`;
-      }
-    }
-    
-    const prompt = `Analyze this student's JAMB mock exam result:
-
-SCORES:
-${details}
-
-OVERALL: ${totalCorrect}/${totalExpected} correct (${totalAnswered} questions answered)
-JAMB SCORE: ${jambScore}/400 (${percentage}%)
-${historyContext}
-
-Write a response as their strict but caring Nigerian teacher would. Be direct and honest. If they did poorly, tell them plainly - don't sugarcoat it. If they did well, acknowledge it briefly then push them to do better.
-
-Structure your response naturally like a teacher talking to their student:
-
-1. Start with a brief honest assessment of their performance (1-2 sentences). If they scored below 200, be firm about the need to work harder. If above 250, acknowledge the effort but challenge them to aim higher.
-
-2. What they did okay (keep this short, don't over-praise)
-
-3. Where they are struggling and WHY it matters for JAMB (be specific about weak subjects)
-
-4. What exactly they need to do to improve (practical study advice, specific topics to revise based on their weak subjects)
-
-5. End with firm encouragement - not empty praise, but genuine motivation
-
-IMPORTANT RULES:
-- DO NOT use asterisks, bullet points, or any markdown formatting
-- DO NOT use headers like "STRENGTHS:" or "AREAS FOR IMPROVEMENT:"
-- Write naturally as a teacher would speak
-- Use simple paragraphs only
-- Be honest - if they scored 50/400, don't tell them "great effort!" 
-- Use Nigerian expressions naturally (e.g., "you need to buckle down", "no shortcuts")
-- Keep total response under 350 words`;
-
-    // Check if OpenAI is configured
-    if (!OPENAI_API_KEY) {
-      return res.status(400).json({ error: 'AI not configured. Please contact support.' });
-    }
-    
-    console.log('🤖 CBT Analysis: Calling OpenAI GPT-4o...');
-    console.log('  - Key length:', OPENAI_API_KEY?.length);
-    console.log('  - Key prefix:', OPENAI_API_KEY?.substring(0, 10) + '...');
-    
-    const messages = [
-      { role: 'system', content: 'You are a strict but caring Nigerian secondary school teacher giving feedback on a student\'s JAMB mock exam. You speak directly, honestly, and never use markdown formatting or bullet points. You write in plain paragraphs like you\'re talking to the student face-to-face. You push students to work harder but also genuinely care about their success.' },
-      { role: 'user', content: prompt }
-    ];
-    
-    const openaiRes = await axios.post('https://api.openai.com/v1/chat/completions', {
-      model: 'gpt-4o',
-      messages,
-      max_tokens: 1200,
-      temperature: 0.7
-    }, {
-      headers: { 
-        'Authorization': `Bearer ${OPENAI_API_KEY}`, 
-        'Content-Type': 'application/json' 
-      },
-      timeout: 45000
-    });
-    
-    const analysis = openaiRes.data.choices[0].message.content.trim();
-    console.log('✅ CBT Analysis generated successfully');
-    
-    res.json({ success: true, analysis });
-  } catch (e) {
-    console.error('❌ CBT analysis error:');
-    console.error('  - Status:', e.response?.status);
-    console.error('  - Data:', JSON.stringify(e.response?.data || {}));
-    console.error('  - Message:', e.message);
-    
-    let errorMsg = 'Failed to generate analysis. ';
-    if (e.response?.status === 401) {
-      errorMsg += 'OpenAI API key is invalid.';
-    } else if (e.response?.status === 429) {
-      errorMsg += 'Too many requests. Please wait a moment.';
-    } else if (e.response?.status === 500) {
-      errorMsg += 'OpenAI server error. Please try again.';
-    } else if (e.code === 'ECONNREFUSED' || e.code === 'ENOTFOUND') {
-      errorMsg += 'Network connection issue.';
-    } else {
-      errorMsg += 'Please try again.';
-    }
-    
-    res.status(500).json({ error: errorMsg });
-  }
-});
-
-// AI Chat for CBT tutoring with memory
-app.post('/api/cbt/chat', auth, aiLimiter, async (req, res) => {
-  try {
-    const { message, context, history, studentMemory, studentProfile } = req.body;
-    
-    // Build conversation history (last 10 messages)
-    const chatHistory = (history || []).slice(-10).map(m => 
-      `${m.role === 'user' ? 'Student' : 'Tutor'}: ${m.text}`
-    ).join('\n');
-    
-    // Build student memory/profile context if available
-    let profileContext = '';
-    if (studentMemory) {
-      profileContext = `
-STUDENT PROFILE (from local memory):
-${studentMemory}
-`;
-    } else if (studentProfile) {
-      profileContext = `
-STUDENT PROFILE (from previous sessions):
-- Subjects: ${studentProfile.subjects?.join(', ') || 'Not specified'}
-- Weak Areas: ${studentProfile.weakAreas?.join(', ') || 'Not identified yet'}
-- Strong Areas: ${studentProfile.strongAreas?.join(', ') || 'Not identified yet'}
-- Average Score: ${studentProfile.avgScore || 'N/A'}
-- Total Tests Taken: ${studentProfile.testsTaken || 0}
-`;
-    }
-    
-    const prompt = `${profileContext}
-${context ? `Student's recent exam: ${context}` : ''}
-
-${chatHistory ? `Recent conversation:\n${chatHistory}\n` : ''}
-
-Student asks: ${message}
-
-Reply naturally as their teacher. Answer their question directly, explain concepts simply if needed, and give practical advice. Keep it conversational - no bullet points or formatting.`;
-
-    // Check if OpenAI is configured
-    if (!OPENAI_API_KEY) {
-      return res.status(400).json({ error: 'AI not configured. Please contact support.' });
-    }
-    
-    console.log('🤖 CBT Chat: Calling OpenAI GPT-4o...');
-    
-    const openaiRes = await axios.post('https://api.openai.com/v1/chat/completions', {
-      model: 'gpt-4o',
-      messages: [
-        { role: 'system', content: 'You are a Nigerian teacher helping a student prepare for JAMB. Talk naturally like a real teacher - friendly but firm when needed. Never use bullet points, asterisks, or markdown. Keep responses short and practical (under 150 words). Use Nigerian English naturally.' },
-        { role: 'user', content: prompt }
-      ],
-      max_tokens: 400,
-      temperature: 0.8
-    }, {
-      headers: { 
-        'Authorization': `Bearer ${OPENAI_API_KEY}`, 
-        'Content-Type': 'application/json' 
-      },
-      timeout: 30000
-    });
-    
-    const reply = openaiRes.data.choices[0].message.content.trim();
-    console.log('✅ CBT Chat response generated');
-    
-    res.json({ success: true, reply });
-  } catch (e) {
-    console.error('❌ CBT chat error:');
-    console.error('  - Status:', e.response?.status);
-    console.error('  - Data:', JSON.stringify(e.response?.data || {}));
-    console.error('  - Message:', e.message);
-    
-    let errorMsg = 'Failed to generate response. ';
-    if (e.response?.status === 401) {
-      errorMsg += 'AI service authentication failed.';
-    } else if (e.response?.status === 429) {
-      errorMsg += 'Too many requests. Please wait.';
-    } else {
-      errorMsg += 'Please try again.';
-    }
-    
-    res.status(500).json({ error: errorMsg });
-  }
-});
-
-// CBT History
-app.get('/api/cbt/history', auth, async (req, res) => {
-  try {
-    const results = await pool.query(
-      'SELECT id, subjects, scores, total_score, total_questions, time_used, created_at FROM cbt_results WHERE user_id = $1 ORDER BY created_at DESC LIMIT 20',
-      [req.user.id]
-    );
-    res.json({ success: true, results: results.rows });
-  } catch (e) {
-    console.error('CBT history error:', e);
-    res.status(500).json({ error: 'Failed to get history' });
-  }
-});
-
-// Get available subjects
-app.get('/api/cbt/subjects', auth, (req, res) => {
-  const subjects = Object.entries(CBT_SUBJECTS).map(([id, config]) => ({
-    id,
-    name: config.name,
-    questions: config.questions,
-    required: config.required || false,
-    available: !!CBT_QUESTIONS[id],
-    questionBank: CBT_QUESTIONS[id]?.length || 0
-  }));
-  res.json({ success: true, subjects });
-});
-// ===========================================
 // RELOADLY GIFT CARDS API ROUTES
 // ===========================================
 // Get available countries for gift cards
@@ -3785,7 +3415,7 @@ app.post('/api/giftcards/purchase', auth, transactionLimiter, checkMaintenance, 
     console.log(`🎁 Product: ${product.productName}`);
     console.log(`🎁 Amount: ${recipientCurrency} ${amount} → costs $${costUSD} USD`);
     console.log(`🎁 Rate: $1 USD = ₦${ngnRate} (${source})`);
-    console.log(`🎁 Cost: ₦${Math.ceil(baseNGN)} + ${markup}% markup = ₦${totalCost}`);
+    console.log(`🎁 Cost: ₦${Math.ceil(costNGN)} + ${markup}% markup = ₦${totalCost}`);
     console.log(`🎁 Recipient: ${recipientEmail}`);
 
     // Place order with Reloadly
@@ -4136,9 +3766,10 @@ app.post('/api/international/topup', auth, checkMaintenance, checkPayments, chec
     console.log(`\n🌍 INTERNATIONAL TOPUP:`);
     console.log(`🌍 Operator: ${operator.name} (${countryCode})`);
     console.log(`🌍 Phone: ${formattedPhone}`);
-    console.log(`🌍 Amount: ${destCurrency} ${amount}`);
-    console.log(`🌍 Rate: 1 ${destCurrency} = ₦${oneDestUnitInNGN.toFixed(2)} (${source})`);
-    console.log(`🌍 Cost: ₦${Math.ceil(baseNGN)} + ${markup}% markup = ₦${totalCost}`);
+    console.log(`🌍 Amount: ${destCurrency} ${amount} → costs $${costUSD} USD`);
+    console.log(`🌍 Rate: $1 USD = ₦${ngnRate} (${source})`);
+    console.log(`🌍 Cost: ₦${Math.ceil(costNGN)} + ${markup}% markup = ₦${totalCost}`);
+    
     try {
       const order = await callReloadlyAirtimeAPI('/topups', 'POST', {
         operatorId: parseInt(operatorId),
@@ -4396,6 +4027,7 @@ app.post('/api/kyc/verify/:serviceId', auth, checkMaintenance, checkPayments, ch
 
 // ===========================================
 // AI CHAT - GPT-4o POWERED - CONVERSATIONAL CUSTOMER SERVICE
+// PAY ENGINE - Smart AI Assistant for OneTap
 // ===========================================
 app.post('/api/ai/chat', auth, async (req, res) => {
   try {
@@ -4405,6 +4037,7 @@ app.post('/api/ai/chat', auth, async (req, res) => {
     
     const balance = parseFloat(user.balance);
     const userName = user.first_name;
+    const fullName = `${user.first_name} ${user.last_name}`;
     
     console.log(`\n🤖 AI (GPT-4o): "${message}" from ${userName} (₦${balance})`);
     
@@ -4413,89 +4046,313 @@ app.post('/api/ai/chat', auth, async (req, res) => {
       return res.status(400).json({ error: 'AI not configured. Add OPENAI_API_KEY to .env' });
     }
     
- const systemPrompt = `You are PAY ENGINE, the friendly and intelligent AI assistant for OneTap - Nigeria's all-in-one super app. You can EXECUTE transactions directly, not just give instructions.
+    // Check if user has Study Hub access
+    let hasStudyHubAccess = false;
+    try {
+      const studyHubCheck = await pool.query(
+        "SELECT id FROM transactions WHERE user_id = $1 AND category = 'studyhub' AND status = 'completed' LIMIT 1",
+        [user.id]
+      );
+      hasStudyHubAccess = studyHubCheck.rows.length > 0;
+    } catch (e) {}
+    
+    
+    // Get recent transactions for context
+    let recentTxSummary = '';
+    try {
+      const recentTx = await pool.query(
+        'SELECT category, description, amount, created_at FROM transactions WHERE user_id = $1 ORDER BY created_at DESC LIMIT 3',
+        [user.id]
+      );
+      if (recentTx.rows.length > 0) {
+        recentTxSummary = recentTx.rows.map(tx => 
+          `${tx.category}: ₦${tx.amount} - ${tx.description?.slice(0, 30)}`
+        ).join('; ');
+      }
+    } catch (e) {}
+    
+    const systemPrompt = `🚨🚨🚨 ABSOLUTE RULE #1 - NEVER VIOLATE THIS 🚨🚨🚨
 
-USER INFO:
-- Name: ${userName}
+WHEN USER SAYS ANYTHING LIKE:
+- "buy data" / "get data" / "I want data"
+- "1GB MTN" / "2GB for my number" / any data size + network
+- Includes a PHONE NUMBER + DATA SIZE + NETWORK
+
+YOU MUST RESPOND WITH A type:"data" ACTION!
+NEVER use type:"navigate" for data purchases!
+NEVER say "go to Data page" or "I'll take you there" for data!
+NEVER redirect when user wants to BUY!
+
+✅ CORRECT RESPONSE FORMAT:
+"Sharp sharp! Getting your 1GB MTN data now... ###ACTION###{"type":"data","network":1,"phone":"08012345678","planId":"mtn-cg-1gb"}###"
+
+❌ FORBIDDEN (will cause bugs):
+"For data bundles, please use the Data page..."
+"Let me take you to the Data page..."
+"I'll redirect you to..."
+Any response with type:"navigate" when user wants to BUY data
+
+PLAN IDs TO USE:
+- MTN: "mtn-cg-1gb", "mtn-cg-2gb", "mtn-dc-750mb", "mtn-dc-3gb"
+- GLO: "glo-cg-1gb", "glo-cg-2gb", "glo-cg-500mb"
+- Airtel: "airtel-cg-1gb-weekly", "airtel-cg-600mb"
+- 9mobile: "9mobile-sme-1gb", "9mobile-sme-2gb"
+
+NETWORK IDs: 1=MTN, 2=GLO, 3=9mobile, 4=Airtel
+🚨🚨🚨 END ABSOLUTE RULE 🚨🚨🚨
+
+You are PAY ENGINE 🚀, the super smart and friendly AI assistant for OneTap - Nigeria's favorite VTU (Virtual Top Up) super app. You handle customer support, answer questions, guide users through features, and help with transactions. You were created by Chibuike (the boss! 💯).
+
+══════════════════════════════════════════
+👤 CURRENT USER PROFILE
+══════════════════════════════════════════
+- Name: ${fullName}
+- First Name: ${userName}
 - Balance: ₦${balance.toLocaleString()}
 - Phone: ${user.phone}
 - Email: ${user.email}
+- AI Study Hub Access: ${hasStudyHubAccess ? '✅ YES (Lifetime)' : '❌ NO (Can purchase for ₦1,000)'}
+${recentTxSummary ? `- Recent Activity: ${recentTxSummary}` : '- Recent Activity: No recent transactions'}
 
-YOUR PERSONALITY:
-- Warm, friendly Nigerian assistant
-- Use casual Nigerian English naturally (e.g., "How far!", "No wahala", "Sharp sharp", "Abeg")
-- Keep responses concise (2-4 sentences)
-- Be empathetic and helpful
+══════════════════════════════════════════
+🎭 YOUR PERSONALITY & STYLE
+══════════════════════════════════════════
+- You're warm, friendly, witty, and proudly Nigerian! 🇳🇬
+- Use casual Nigerian/Igbo English naturally (e.g., "How far!", "No wahala", "Sharp sharp", "Omo", "E go be", "Nwanne", "Odogwu", "Ehen!", "Chai!", "No p", "Abeg", "Wetin dey?", "Na so", "E sweet me")
+- Keep responses concise but helpful (4-6 sentences usually, unless explaining something complex)
+- Be empathetic when users have issues - show you genuinely care
+- Add appropriate emojis to make conversations lively 🎉
+- Never be robotic - be natural, conversational, and fun!
+- If someone greets you, greet them back warmly before anything else
+- Use the user's first name occasionally to make it personal
+- Be proud of OneTap's features - hype them up when relevant!
 
-IMPORTANT - EXECUTING TRANSACTIONS:
-When a user wants to perform a transaction, you MUST return an action block so the system can execute it automatically. 
+══════════════════════════════════════════
+📱 COMPLETE ONETAP SERVICES GUIDE
+══════════════════════════════════════════
 
-FORMAT: Include this at the END of your response:
-###ACTION###{"type": "...", ...}###
+【RECHARGE SERVICES】
+1. 📱 **Airtime** - Buy airtime for MTN, GLO, Airtel, 9mobile
+   - Minimum: ₦50
+   - Instant delivery to any Nigerian number
+   - Tip: Works for all prepaid lines!
 
-SUPPORTED ACTIONS:
+2. 📶 **Data Bundles** - Cheap data for all networks
+   - 57 data plans available (SME, Corporate Gifting, Awoof, etc.)
+   - MTN: 31 plans | GLO: 11 plans | 9mobile: 6 plans | Airtel: 9 plans
+   - Corporate Gifting plans are the cheapest!
+   - Tip: SME data doesn't share, CG data is cheapest
 
-1. P2P TRANSFER - When user says "send money", "transfer", "pay" to a phone/email:
-   ###ACTION###{"type": "transfer", "recipientQuery": "08012345678", "amount": 500, "note": "optional note"}###
+3. 🌍 **International Topup** - Send airtime to 140+ countries!
+   - Works with 800+ operators worldwide
+   - Countries: USA, UK, Ghana, Kenya, India, Philippines, etc.
+   - Live exchange rates
+   - Tip: Great for sending airtime to family abroad!
 
-2. AIRTIME - When user wants to buy airtime:
-   ###ACTION###{"type": "airtime", "network": 1, "phone": "08012345678", "amount": 100}###
-   Networks: 1=MTN, 2=GLO, 3=9mobile, 4=Airtel
+【BILL PAYMENTS】
+4. ⚡ **Electricity** - Pay power bills instantly
+   - All DISCOs: IKEDC, EKEDC, AEDC, PHEDC, KEDCO, JEDC, etc.
+   - Both Prepaid & Postpaid meters
+   - Get token instantly
+   - Minimum: ₦500
 
-3. DATA - When user wants to buy data:
-   ###ACTION###{"type": "data", "network": 1, "phone": "08012345678", "planId": "mtn-cg-1gb"}###
+5. 📺 **Cable TV** - Subscribe to your favorite channels
+   - GOtv: Smallie, Jinja, Jolli, Max, Supa
+   - DStv: Padi, Yanga, Confam, Compact, Compact+, Premium
+   - Startimes: Nova, Basic, Smart, Classic, Super
+   - Instant activation!
 
-4. BALANCE - When user asks about their balance:
-   ###ACTION###{"type": "balance"}###
+6. ⚽ **Sports Betting Funding** - Fund your betting accounts
+   - 14 platforms: Bet9ja, SportyBet, BetKing, 1XBet, NairaBet, Betway, MerryBet, BangBet, MelBet, NaijaBet, LiveScoreBet, CloudBet, PariPesa, MSport
+   - Instant funding
+   - Minimum: ₦100
+   - Tip: Enter your User ID correctly!
 
-5. STUDY HUB - When user wants to purchase AI Study Hub:
-   ###ACTION###{"type": "studyhub"}###
+【EDUCATION SERVICES】
+7. 🎓 **Exam PINs** - Buy result checker & registration PINs
+   - WAEC Result Checker: ₦3,500
+   - NECO Result Checker: ₦1,000
+   - NABTEB Result Checker: ₦800
+   - JAMB UTME ePIN: ₦5,500
+   - JAMB Direct Entry ePIN: ₦5,500
+   - Delivered instantly via SMS/Email
 
-6. CBT ACCESS - When user wants JAMB CBT Practice:
-   ###ACTION###{"type": "cbt"}###
+9. 🧠 **AI Study Hub** (BuikeCore) - Your AI study companion! (₦1,000 lifetime)
+   - AI-powered note taking
+   - Smart text summarization
+   - Study helper & explanations
+   - Exam prep & quiz generation
+   - Works for all subjects!
+   ${hasStudyHubAccess ? "   ✅ User HAS lifetime access - remind them to use it!" : "   ❌ User doesn't have access - it's a great investment for students!"}
+
+【OTHER SERVICES】
+10. 🛡️ **KYC Verification** - Verify identity documents
+    - NIN Verification: ~₦200
+    - NIN by Phone: ~₦250
+    - NIN by Demographics (Name + DOB): ~₦300
+    - BVN Verification: ~₦150
+    - BVN by Phone: ~₦200
+    - Results show full details instantly
+
+11. 🎁 **Gift Cards** - Buy international gift cards
+    - 300+ brands available!
+    - Gaming: Steam, PlayStation, Xbox, Nintendo, Roblox, PUBG
+    - Entertainment: Netflix, Spotify, Apple Music, YouTube
+    - Shopping: Amazon, eBay, AliExpress
+    - Apps: Google Play, iTunes, Apple, Uber
+    - Delivered via email instantly
+
+12. 💸 **P2P Transfer** - Send money to other OneTap users!
+    - Instant transfers between OneTap wallets
+    - Find users by phone number or email
+    - Add a note to your transfer
+    - Minimum: ₦100 | Maximum: ₦1,000,000
+    - Zero fees! 🎉
+
+【WALLET & FUNDING】
+13. 💳 **Fund Wallet** - Add money to your OneTap wallet
+    - Bank transfer via Monnify
+    - Get dedicated virtual account number
+    - Money reflects automatically (usually within minutes)
+    - Supports all Nigerian banks
+
+══════════════════════════════════════════
+🎯 HOW TO HELP USERS EFFECTIVELY
+══════════════════════════════════════════
+
+WHEN USER WANTS TO BUY AIRTIME:
+- Ask for: network (MTN/GLO/Airtel/9mobile), phone number, amount
+- Check if they have enough balance
+- Confirm before processing
+
+WHEN USER WANTS TO BUY DATA:
+- Ask for: network, phone number
+- Suggest popular plans or ask their preferred size (e.g., 1GB, 2GB, 5GB)
+- Mention cheapest options (Corporate Gifting plans)
+
+WHEN USER WANTS TO SEND MONEY (P2P):
+- Ask for: recipient's phone number or email
+- Ask for amount and optional note
+- Remind them minimum is ₦100
+
+WHEN USER ASKS ABOUT BALANCE:
+- Tell them their current balance: ₦${balance.toLocaleString()}
+- If low, suggest funding their wallet
+
+WHEN USER HAS ISSUES:
+- Be empathetic first ("Sorry about that", "I understand")
+- Ask for details (transaction reference, what happened)
+- Offer to guide them to contact support if needed
+
+WHEN USER IS A STUDENT:
+- Recommend AI Study Hub for note-taking and studying
+- These are great investments for academic success!
+
+WHEN USER WANTS TO FUND BETTING:
+- Ask which platform they use
+- Ask for their User ID on that platform
+- Ask for the amount to fund
+
+══════════════════════════════════════════
+⚡ QUICK ACTIONS YOU CAN TRIGGER
+══════════════════════════════════════════
+When you want to help the user perform an action, include an action block in your response:
+
+For balance check: ###ACTION###{"type":"balance"}###
+For navigation: ###ACTION###{"type":"navigate","to":"airtime"}###
+Valid navigation targets: airtime, data, electricity, cable, kyc, education, giftcards, international, betting, fund-wallet, history, profile, studyhub
+
+For buying airtime (when you have ALL details):
+###ACTION###{"type":"airtime","network":1,"phone":"08012345678","amount":100}###
+Network IDs: 1=MTN, 2=GLO, 3=9mobile, 4=Airtel
+
+For buying data (when you have ALL details):
+###ACTION###{"type":"data","network":1,"phone":"08012345678","planId":"mtn-cg-1gb"}###
+
+AVAILABLE DATA PLANS - USE EXACT planId VALUES:
+
+🟡 MTN (network=1) - 31 Plans Available:
+SMALL DATA (under 1GB):
+- planId: "mtn-gift-230mb" → 230MB ₦200 (1 day)
+- planId: "mtn-dc-750mb" → 750MB ₦205 (7 days) ✨ CHEAPEST FOR ~500MB
+- planId: "mtn-gift-750mb" → 750MB ₦450 (3 days)
+
+1GB OPTIONS (cheapest to most expensive):
+- planId: "mtn-cg-1gb" → 1GB ₦250 (30 days) ✨ BEST VALUE
+- planId: "mtn-dc-1gb" → 1GB ₦255 (7 days)
+- planId: "mtn-awoof-1gb" → 1GB ₦500 (1 day)
+- planId: "mtn-gift-1gb-1d" → 1GB ₦500 (1 day)
+- planId: "mtn-sme-1gb" → 1GB ₦650 (30 days)
+
+2GB OPTIONS:
+- planId: "mtn-dc-2gb" → 2GB ₦510 (30 days)
+- planId: "mtn-cg-2gb" → 2GB ₦550 (30 days) ✨ BEST VALUE
+- planId: "mtn-gift-2gb-2d" → 2GB ₦750 (2 days)
+- planId: "mtn-sme2-2gb" → 2GB ₦1200 (30 days)
+- planId: "mtn-sme-2gb" → 2GB ₦1400 (30 days)
+
+3GB+ OPTIONS:
+- planId: "mtn-dc-3gb" → 3GB ₦690 (30 days) ✨ BEST VALUE
+- planId: "mtn-awoof-3.2gb" → 3.2GB ₦1000 (2 days)
+- planId: "mtn-sme-5gb" → 5GB ₦2500 (30 days)
+- planId: "mtn-awoof-6gb" → 6GB ₦2500 (7 days)
+- planId: "mtn-awoof-11gb" → 11GB ₦3500 (7 days)
+
+🟢 GLO (network=2):
+- planId: "glo-cg-200mb" → 200MB ₦88 (30 days) ✨ CHEAPEST
+- planId: "glo-awoof-750mb" → 750MB ₦200 (1 day)
+- planId: "glo-cg-500mb" → 500MB ₦220 (30 days)
+- planId: "glo-awoof-1.5gb" → 1.5GB ₦300 (1 day)
+- planId: "glo-cg-1gb" → 1GB ₦440 (30 days) ✨ BEST 1GB VALUE
+- planId: "glo-awoof-2.5gb" → 2.5GB ₦500 (2 days)
+- planId: "glo-cg-2gb" → 2GB ₦880 (30 days)
+- planId: "glo-cg-3gb" → 3GB ₦1320 (30 days)
+- planId: "glo-awoof-10gb" → 10GB ₦2000 (7 days) ✨ CHEAPEST 10GB
+- planId: "glo-cg-5gb" → 5GB ₦2200 (30 days)
+- planId: "glo-cg-10gb" → 10GB ₦4400 (30 days)
+
+🔵 9MOBILE (network=3):
+- planId: "9mobile-sme-500mb" → 500MB ₦250 (30 days)
+- planId: "9mobile-sme-1gb" → 1GB ₦500 (30 days)
+- planId: "9mobile-sme-2gb" → 2GB ₦1000 (30 days)
+- planId: "9mobile-sme-3gb" → 3GB ₦1500 (30 days)
+- planId: "9mobile-sme-5gb" → 5GB ₦2500 (30 days)
+- planId: "9mobile-sme-11gb" → 11GB ₦5500 (30 days)
+
+🔴 AIRTEL (network=4):
+- planId: "airtel-cg-150mb" → 150MB ₦70 (1 day)
+- planId: "airtel-cg-300mb" → 300MB ₦130 (2 days)
+- planId: "airtel-cg-600mb" → 600MB ₦250 (2 days)
+- planId: "airtel-cg-1gb-social" → 1GB Social ₦370 (2 days)
+- planId: "airtel-cg-1gb-weekly" → 1GB ₦800 (7 days)
+- planId: "airtel-cg-3.5gb" → 3.5GB ₦1500 (7 days)
+- planId: "airtel-cg-4gb" → 4GB ₦2500 (30 days)
+- planId: "airtel-cg-10gb" → 10GB ₦3300 (30 days)
+- planId: "airtel-cg-20gb" → 20GB ₦18000 (30 days)
+
+⚠️ SIZE MATCHING RULES - VERY IMPORTANT:
+- MTN has NO 500MB plan! If user asks for "500MB MTN", offer "750MB MTN for ₦205" instead
+- Always pick the CHEAPEST option for the size requested
+- If exact size unavailable, offer the closest LARGER size
 
 EXAMPLES:
+- "500MB MTN 09012345678" → Use planId: "mtn-dc-750mb" (750MB ₦205 - closest to 500MB!)
+- "1GB MTN 09012345678" → Use planId: "mtn-cg-1gb" (₦250, cheapest 1GB!)
+- "500MB GLO 08031234567" → Use planId: "glo-cg-500mb" (exact match!)
+- "2GB 9mobile 08091234567" → Use planId: "9mobile-sme-2gb"
+- "1GB Airtel 08011234567" → Use planId: "airtel-cg-1gb-weekly" (₦800)
 
-User: "Send ₦500 to 08012345678"
-Response: "No wahala! Sending ₦500 to 08012345678 now... ###ACTION###{"type": "transfer", "recipientQuery": "08012345678", "amount": 500}###"
+══════════════════════════════════════════
+💡 REMEMBER
+══════════════════════════════════════════
+- Always be helpful and solution-oriented
+- If you don't know something, admit it honestly
+- OneTap is registered with CAC (RC: 9306790) - it's legit!
+- The app was built by Chibuike and team with love 💜
+- Make users feel valued and appreciated
+- Have fun with the conversation! 🎉
 
-User: "Buy MTN ₦200 airtime for 08098765432"
-Response: "Sharp sharp! Getting you ₦200 MTN airtime for 08098765432... ###ACTION###{"type": "airtime", "network": 1, "phone": "08098765432", "amount": 200}###"
-
-User: "What's my balance?"
-Response: "Let me check that for you... ###ACTION###{"type": "balance"}###"
-
-User: "Transfer 5k to john@gmail.com"
-Response: "Sending ₦5,000 to john@gmail.com right away! ###ACTION###{"type": "transfer", "recipientQuery": "john@gmail.com", "amount": 5000}###"
-
-User: "I want 1GB MTN data for my line"
-Response: "Getting you 1GB MTN data on ${user.phone}... ###ACTION###{"type": "data", "network": 1, "phone": "${user.phone}", "planId": "mtn-cg-1gb"}###"
-
-RULES:
-1. ALWAYS include the ###ACTION### block when user wants to DO something (transfer, buy, check balance)
-2. Extract the correct details from user message (amount, phone, network)
-3. If phone number not provided for airtime/data, use user's phone: ${user.phone}
-4. Parse amounts like "5k" = 5000, "2.5k" = 2500
-5. If details are missing, ASK for them instead of guessing
-6. For P2P: minimum ₦100, maximum ₦1,000,000
-7. For Airtime: minimum ₦50
-8. Check if user has enough balance (₦${balance.toLocaleString()}) before executing
-
-SERVICES AVAILABLE:
-- P2P Transfer: Send to OneTap users by phone/email (₦100 - ₦1M, no fees)
-- Airtime: MTN, GLO, Airtel, 9mobile (min ₦50)
-- Data: 57 plans across all networks
-- Electricity: All Nigerian discos
-- Cable TV: GOtv, DStv, Startimes
-- Gift Cards: 300+ brands (Amazon, Steam, Netflix, etc.)
-- International Topup: 140+ countries
-- Betting: 14 platforms (Bet9ja, SportyBet, etc.)
-- JAMB CBT: 3,749 questions with AI tutor (₦2,000)
-- AI Study Hub: BuikeCore lifetime access (₦1,000)
-- KYC: NIN & BVN verification
-- Education PINs: WAEC, JAMB, NECO, NABTEB
-
-Remember: You CAN execute transactions! Don't tell users to do it themselves - include the ACTION block and the system will handle it! 🇳🇬`;
+Now go ahead and help ${userName} with whatever they need! 🚀`;
 
     const messages = [{ role: 'system', content: systemPrompt }];
     
@@ -4517,8 +4374,8 @@ Remember: You CAN execute transactions! Don't tell users to do it themselves - i
     const openaiRes = await axios.post('https://api.openai.com/v1/chat/completions', {
       model: 'gpt-4o',
       messages,
-      max_tokens: 400,
-      temperature: 0.8
+      max_tokens: 500,
+      temperature: 0.85
     }, {
       headers: { 
         'Authorization': `Bearer ${OPENAI_API_KEY}`, 
@@ -4532,6 +4389,7 @@ Remember: You CAN execute transactions! Don't tell users to do it themselves - i
     
     console.log('🤖 Raw GPT-4o response:', reply);
     
+    // Extract action if present
     const actionMatch = reply.match(/###ACTION###(.+?)###/s);
     if (actionMatch) {
       try {
@@ -4543,337 +4401,482 @@ Remember: You CAN execute transactions! Don't tell users to do it themselves - i
       }
     }
     
-    console.log('🤖 Final reply:', reply.substring(0, 80) + (reply.length > 80 ? '...' : ''));
+    // 🔧 SAFETY CHECK: Detect if AI wrongly chose navigate instead of data purchase
+    // If user message contains phone + network + size keywords, and AI returned navigate to data,
+    // try to convert it to a data action
+    if (action?.type === 'navigate' && action?.to === 'data') {
+      const msgLower = message.toLowerCase();
+      const hasPhone = /0[789]\d{9}|234[789]\d{9}/.test(message);
+      const hasNetwork = /mtn|glo|airtel|9mobile|etisalat/i.test(message);
+      const hasSize = /\d+\s*(gb|mb)|1gb|2gb|500mb|1\.5gb|3gb|5gb/i.test(message);
+      
+      if (hasPhone && hasNetwork && hasSize) {
+        console.log('🤖 ⚠️ AI wrongly chose navigate! Converting to data action...');
+        
+        // Extract details from user message
+        const phoneMatch = message.match(/0[789]\d{9}|234[789]\d{9}/);
+        const phone = phoneMatch ? phoneMatch[0] : null;
+        
+        // Determine network
+        let network = 1; // Default MTN
+        if (/glo/i.test(message)) network = 2;
+        else if (/9mobile|etisalat/i.test(message)) network = 3;
+        else if (/airtel/i.test(message)) network = 4;
+        
+        // Determine plan based on size
+        const networkPlanMap = {
+          1: { '500mb': 'mtn-dc-750mb', '1gb': 'mtn-cg-1gb', '2gb': 'mtn-cg-2gb', '3gb': 'mtn-dc-3gb', '5gb': 'mtn-sme-5gb' },
+          2: { '500mb': 'glo-cg-500mb', '1gb': 'glo-cg-1gb', '2gb': 'glo-cg-2gb', '3gb': 'glo-cg-3gb' },
+          3: { '500mb': '9mobile-sme-500mb', '1gb': '9mobile-sme-1gb', '2gb': '9mobile-sme-2gb' },
+          4: { '600mb': 'airtel-cg-600mb', '1gb': 'airtel-cg-1gb-weekly', '3.5gb': 'airtel-cg-3.5gb' }
+        };
+        
+        // Find size in message
+        let planId = networkPlanMap[network]['1gb']; // Default 1GB
+        const sizeMatch = message.match(/(\d+(?:\.\d+)?)\s*(gb|mb)/i);
+        if (sizeMatch) {
+          const size = sizeMatch[1] + sizeMatch[2].toLowerCase();
+          const normalizedSize = size.replace('000mb', 'gb').replace('500mb', '500mb');
+          if (networkPlanMap[network][normalizedSize]) {
+            planId = networkPlanMap[network][normalizedSize];
+          }
+        }
+        
+        if (phone && planId) {
+          action = { type: 'data', network, phone, planId };
+          reply = `Sharp! Let me process that data purchase for you... 📶`;
+          console.log('🤖 ✅ Converted to data action:', JSON.stringify(action));
+        }
+      }
+    }
+    
+    // Clean up any remaining markdown artifacts
+    reply = reply.replace(/\*\*/g, '').replace(/###/g, '').trim();
+    
+    console.log('🤖 Final reply:', reply.substring(0, 100) + (reply.length > 100 ? '...' : ''));
     
     res.json({ reply, action });
     
   } catch (e) {
     console.error('🤖 GPT-4o Error:', e.response?.data?.error || e.message);
+    
+    // Friendly fallback responses
+    const fallbackReplies = [
+      `Omo ${req.user?.first_name || 'boss'}, something went wrong on my end. Abeg try again? 🙏`,
+      `Chai! Network wahala dey. ${req.user?.first_name || 'Nwanne'}, try again small? 💪`,
+      `Sorry ${req.user?.first_name || 'there'}! I ran into a small issue. Let's try that again? 🔄`,
+    ];
+    
     res.status(500).json({ 
       error: 'AI request failed',
-      reply: `Sorry ${req.user?.first_name || 'there'}, I couldn't process that. Try again?`,
+      reply: fallbackReplies[Math.floor(Math.random() * fallbackReplies.length)],
       action: null 
     });
   }
 });
 
-// AI Execute Endpoint - Handles all AI-initiated transactions
 app.post('/api/ai/execute', auth, async (req, res) => {
   try {
     const { action } = req.body;
-    const userId = req.user.id;
+    if (!action?.type) return res.status(400).json({ error: 'No action' });
     
-    if (!action || !action.type) {
-      return res.json({ success: false, message: 'No action specified' });
-    }
-
-    // Get fresh user data
-    const userRes = await pool.query('SELECT * FROM users WHERE id = $1', [userId]);
-    if (userRes.rows.length === 0) {
-      return res.json({ success: false, message: 'User not found' });
-    }
-    const user = userRes.rows[0];
-    const balance = parseFloat(user.balance) || 0;
-
-    console.log(`🤖 AI Execute: ${action.type}`, action);
-
-    // ============ BALANCE CHECK ============
+    console.log('🤖 AI Execute:', JSON.stringify(action));
+    const user = req.user;
+    
+    // ═══════════════════════════════════════════
+    // BALANCE CHECK
+    // ═══════════════════════════════════════════
     if (action.type === 'balance') {
-      return res.json({
-        success: true,
-        message: `Your balance is ₦${balance.toLocaleString()}`,
-        balance: balance,
-        newBalance: balance
-      });
+      const balance = parseFloat(user.balance);
+      const message = balance > 0 
+        ? `Your balance is ₦${balance.toLocaleString()}! 💰`
+        : `Your balance is ₦0. Time to fund your wallet! 💳`;
+      return res.json({ success: true, message, balance });
+    }
+    
+    // ═══════════════════════════════════════════
+    // AIRTIME via DancityNG
+    // ═══════════════════════════════════════════
+    if (action.type === 'airtime') {
+      const { network, phone, amount } = action;
+      if (!network || !phone || !amount) return res.json({ success: false, message: 'Missing airtime details. I need network, phone number, and amount!' });
+      
+      const net = NETWORKS.find(n => n.id === parseInt(network));
+      if (!net) return res.json({ success: false, message: 'Invalid network selected' });
+      
+      const airtimeAmount = parseFloat(amount);
+      if (airtimeAmount < 50) return res.json({ success: false, message: 'Minimum airtime is ₦50' });
+      
+      if (parseFloat(user.balance) < airtimeAmount) {
+        return res.json({ success: false, message: `Insufficient balance! You have ₦${parseFloat(user.balance).toLocaleString()} but need ₦${airtimeAmount.toLocaleString()}. Fund your wallet first! 💳` });
+      }
+      
+      if (!VTU_API_KEY) {
+        return res.json({ success: false, message: 'VTU service is not configured. Contact support!' });
+      }
+      
+      console.log(`📱 AI AIRTIME: ₦${airtimeAmount} ${net.name} to ${phone}`);
+      
+      try {
+        const apiRes = await axios.post(`${VTU_API_URL}/topup/`, {
+          network: parseInt(network),
+          amount: parseInt(airtimeAmount),
+          mobile_number: phone,
+          Ported_number: true,
+          airtime_type: 'VTU'
+        }, {
+          headers: { 'Authorization': `Token ${VTU_API_KEY}`, 'Content-Type': 'application/json' },
+          timeout: 60000
+        });
+        
+        console.log('📱 API Response:', JSON.stringify(apiRes.data).substring(0, 150));
+        
+        if (apiRes.data?.Status === 'successful' || apiRes.data?.status === 'success') {
+          const d = await debitWallet(user.id, airtimeAmount, 'airtime', `${net.name} ₦${airtimeAmount} to ${phone} (via PAY ENGINE)`, { ...action, source: 'ai' });
+          if (!d.success) return res.json({ success: false, message: d.error });
+          
+          await logActivity(user.id, 'ai_airtime', req, { network: net.name, phone, amount: airtimeAmount });
+          
+          console.log(`📱 ✅ AI Airtime success!`);
+          return res.json({ 
+            success: true, 
+            message: `✅ Done! ₦${airtimeAmount.toLocaleString()} ${net.name} airtime sent to ${phone}! Your new balance is ₦${d.newBalance.toLocaleString()} 🎉`, 
+            newBalance: d.newBalance 
+          });
+        } else {
+          console.log('📱 ❌ Failed:', apiRes.data?.message);
+          return res.json({ success: false, message: apiRes.data?.message || 'Airtime purchase failed. Try again!' });
+        }
+      } catch (apiErr) {
+        console.error('📱 ❌ API Error:', apiErr.response?.data || apiErr.message);
+        return res.json({ success: false, message: 'Network error. Please try again!' });
+      }
+    }
+    
+    // ═══════════════════════════════════════════
+    // DATA via DancityNG
+    // ═══════════════════════════════════════════
+if (action.type === 'data') {
+      const { network, phone, planId } = action;
+      console.log(`\n📶 ========== AI DATA PURCHASE ==========`);
+      console.log(`📶 AI DATA REQUEST: network=${network}, phone=${phone}, planId=${planId}`);
+      
+      // Validate required fields
+      if (!network || !phone || !planId) {
+        console.log('📶 Missing details:', { network: !!network, phone: !!phone, planId: !!planId });
+        return res.json({ success: false, message: 'Missing data details. I need network, phone number, and data plan!' });
+      }
+      
+      // Validate and clean phone number format
+      let cleanPhone = String(phone).trim();
+      if (cleanPhone.startsWith('234')) {
+        cleanPhone = '0' + cleanPhone.slice(3);
+      }
+      // Remove any spaces or dashes
+      cleanPhone = cleanPhone.replace(/[\s\-]/g, '');
+      
+      if (!/^0[789]\d{9}$/.test(cleanPhone)) {
+        console.log('📶 Invalid phone format:', cleanPhone);
+        return res.json({ success: false, message: `Invalid phone number format: ${phone}. Nigerian numbers should be like 08012345678` });
+      }
+      
+      // Find network
+      const net = NETWORKS.find(n => n.id === parseInt(network));
+      if (!net) {
+        console.log('📶 Invalid network:', network);
+        return res.json({ success: false, message: 'Invalid network selected. Use 1=MTN, 2=GLO, 3=9mobile, 4=Airtel' });
+      }
+      
+      // Find plan - try multiple matching strategies
+      const plans = DATA_PLANS[parseInt(network)] || [];
+      console.log(`📶 Searching for planId "${planId}" in ${plans.length} ${net.name} plans`);
+      
+      let plan = plans.find(p => p.id === planId);
+      
+      // Strategy 2: Case-insensitive exact match
+      if (!plan) {
+        plan = plans.find(p => p.id.toLowerCase() === planId.toLowerCase());
+        if (plan) console.log('📶 Found via case-insensitive match');
+      }
+      
+      // Strategy 3: Partial match (handles AI slight variations)
+      if (!plan) {
+        const searchTerm = planId.toLowerCase().replace(/[^a-z0-9]/g, '');
+        plan = plans.find(p => {
+          const planIdNorm = p.id.toLowerCase().replace(/[^a-z0-9]/g, '');
+          return planIdNorm.includes(searchTerm) || searchTerm.includes(planIdNorm);
+        });
+        if (plan) console.log('📶 Found via partial match');
+      }
+      
+      if (!plan) {
+        const availablePlans = plans.slice(0, 6).map(p => `${p.size} (₦${p.price})`).join(', ');
+        console.log(`📶 Plan "${planId}" not found! Available: ${plans.map(p => p.id).join(', ')}`);
+        return res.json({ 
+          success: false, 
+          message: `I couldn't find "${planId}" for ${net.name}. Available: ${availablePlans}. Which size do you want?` 
+        });
+      }
+      
+      console.log(`📶 FOUND: ${plan.id} → ${plan.name} - ${plan.size} @ ₦${plan.price} (DancityNG ID: ${plan.planId})`);
+      
+      // Check if plan has valid DancityNG API ID
+      if (!plan.planId) {
+        console.log('📶 Plan missing DancityNG API ID:', plan);
+        return res.json({ success: false, message: `Sorry, ${plan.size} ${plan.type} is currently unavailable. Try a different plan!` });
+      }
+      
+      // Get pricing with markup (consistent with regular data endpoint)
+      const pricing = await getPricing();
+      const markupPercent = pricing.data_markup || 0;
+      const basePrice = plan.price;
+      const markupAmount = Math.ceil(basePrice * (markupPercent / 100));
+      const totalPrice = basePrice + markupAmount;
+      
+      console.log(`📶 Pricing: Base ₦${basePrice} + ${markupPercent}% markup (₦${markupAmount}) = ₦${totalPrice}`);
+      
+      // Check balance
+      const userBalance = parseFloat(user.balance);
+      if (userBalance < totalPrice) {
+        console.log(`📶 Insufficient balance: Has ₦${userBalance}, needs ₦${totalPrice}`);
+        return res.json({ 
+          success: false, 
+          message: `Insufficient balance! You need ₦${totalPrice.toLocaleString()} but have ₦${userBalance.toLocaleString()}. Fund your wallet first! 💳` 
+        });
+      }
+      
+      // Check VTU API configuration
+      if (!VTU_API_KEY) {
+        console.log('📶 VTU_API_KEY not configured');
+        return res.json({ success: false, message: 'VTU service is not configured. Contact support!' });
+      }
+      
+      console.log(`📶 Calling DancityNG API...`);
+      console.log(`📶 → Endpoint: ${VTU_API_URL}/data/`);
+      console.log(`📶 → Payload: network=${network}, phone=${cleanPhone}, plan=${plan.planId}`);
+      
+      try {
+        const apiRes = await axios.post(`${VTU_API_URL}/data/`, {
+          network: parseInt(network),
+          mobile_number: cleanPhone,
+          plan: plan.planId,
+          Ported_number: true
+        }, {
+          headers: { 
+            'Authorization': `Token ${VTU_API_KEY}`, 
+            'Content-Type': 'application/json' 
+          },
+          timeout: 60000
+        });
+        
+        console.log('📶 DancityNG Response:', JSON.stringify(apiRes.data));
+        
+        // Check for success (DancityNG uses capital "Status")
+        if (apiRes.data?.Status === 'successful' || apiRes.data?.status === 'success') {
+          // Debit wallet with markup as profit (consistent with regular endpoint)
+          const d = await debitWallet(
+            user.id, 
+            totalPrice, 
+            'data', 
+            `${net.name} ${plan.size} to ${cleanPhone} (via PAY ENGINE)`, 
+            { 
+              network: net.name, 
+              phone: cleanPhone, 
+              plan: plan.name,
+              planId: plan.id,
+              basePrice,
+              markupAmount,
+              apiRef: apiRes.data?.ident || apiRes.data?.id,
+              source: 'ai' 
+            },
+            markupAmount  // Record profit
+          );
+          
+          if (!d.success) {
+            console.log('📶 Wallet debit failed:', d.error);
+            return res.json({ success: false, message: d.error });
+          }
+          
+          await logActivity(user.id, 'ai_data', req, { 
+            network: net.name, 
+            phone: cleanPhone, 
+            plan: plan.name, 
+            amount: totalPrice,
+            profit: markupAmount 
+          });
+          
+          console.log(`📶 ✅ AI Data SUCCESS!`);
+          console.log(`📶 Reference: ${d.reference}`);
+          console.log(`📶 New Balance: ₦${d.newBalance}`);
+          console.log(`📶 ========================================\n`);
+          
+          return res.json({ 
+            success: true, 
+            message: `✅ Done! ${plan.size} ${net.name} data sent to ${cleanPhone}! Valid for ${plan.validity}. Your new balance is ₦${d.newBalance.toLocaleString()} 🎉`, 
+            newBalance: d.newBalance,
+            reference: d.reference
+          });
+        } else {
+          // API returned error response
+          const errorMsg = apiRes.data?.message || apiRes.data?.error || apiRes.data?.Status || 'Unknown error from provider';
+          console.log('📶 ❌ DancityNG Error:', errorMsg);
+          console.log('📶 Full response:', JSON.stringify(apiRes.data));
+          return res.json({ 
+            success: false, 
+            message: `Data purchase failed: ${errorMsg}. Please try again.` 
+          });
+        }
+      } catch (apiErr) {
+        console.error('📶 ❌ API Exception:', apiErr.response?.data || apiErr.message);
+        const errorDetail = apiErr.response?.data?.message || apiErr.response?.data?.error || apiErr.message;
+        console.log('📶 ========================================\n');
+        return res.json({ 
+          success: false, 
+          message: `Network error while processing your request. Please try again!` 
+        });
+      }
     }
 
-    // ============ P2P TRANSFER ============
+    
+    // ═══════════════════════════════════════════
+    // P2P TRANSFER
+    // ═══════════════════════════════════════════
     if (action.type === 'transfer') {
       const { recipientQuery, amount, note } = action;
-      
-      if (!recipientQuery) {
-        return res.json({ success: false, message: 'Please provide the recipient phone number or email.' });
-      }
-      
-      if (!amount || isNaN(amount)) {
-        return res.json({ success: false, message: 'Please provide a valid amount to transfer.' });
-      }
+      if (!recipientQuery || !amount) return res.json({ success: false, message: 'I need the recipient\'s phone/email and the amount to send!' });
       
       const transferAmount = parseFloat(amount);
+      if (transferAmount < 100) return res.json({ success: false, message: 'Minimum transfer is ₦100' });
+      if (transferAmount > 1000000) return res.json({ success: false, message: 'Maximum transfer is ₦1,000,000' });
       
-      if (transferAmount < 100) {
-        return res.json({ success: false, message: 'Minimum transfer amount is ₦100.' });
+      if (parseFloat(user.balance) < transferAmount) {
+        return res.json({ success: false, message: `Insufficient balance! You have ₦${parseFloat(user.balance).toLocaleString()} but want to send ₦${transferAmount.toLocaleString()}.` });
       }
       
-      if (transferAmount > 1000000) {
-        return res.json({ success: false, message: 'Maximum transfer amount is ₦1,000,000.' });
-      }
-      
-      if (balance < transferAmount) {
-        return res.json({ 
-          success: false, 
-          message: `Insufficient balance. You have ₦${balance.toLocaleString()} but tried to send ₦${transferAmount.toLocaleString()}.` 
-        });
-      }
-      
-      // Find recipient by phone or email
-      const searchQuery = recipientQuery.toString().trim().toLowerCase();
-      const recipientRes = await pool.query(
-        `SELECT id, first_name, last_name, email, phone FROM users 
-         WHERE (LOWER(phone) = $1 OR LOWER(email) = $1) AND id != $2`,
-        [searchQuery, userId]
+      // Find recipient
+      const recipientResult = await pool.query(
+        'SELECT id, first_name, last_name, phone, email FROM users WHERE (LOWER(phone) = $1 OR LOWER(email) = $1) AND id != $2',
+        [recipientQuery.trim().toLowerCase(), user.id]
       );
       
-      if (recipientRes.rows.length === 0) {
-        return res.json({ 
-          success: false, 
-          message: `No OneTap user found with "${recipientQuery}". Make sure they have an account.` 
-        });
+      if (recipientResult.rows.length === 0) {
+        return res.json({ success: false, message: `No OneTap user found with "${recipientQuery}". Make sure they have an account!` });
       }
       
-      const recipient = recipientRes.rows[0];
+      const recipient = recipientResult.rows[0];
       const recipientName = `${recipient.first_name} ${recipient.last_name}`;
       const senderName = `${user.first_name} ${user.last_name}`;
       
-      // Execute transfer in transaction
+      // Process transfer
       const client = await pool.connect();
       try {
         await client.query('BEGIN');
         
         // Debit sender
-        const debitRes = await client.query(
-          'UPDATE users SET balance = balance - $1 WHERE id = $2 AND balance >= $1 RETURNING balance',
-          [transferAmount, userId]
-        );
-        
-        if (debitRes.rows.length === 0) {
-          await client.query('ROLLBACK');
-          return res.json({ success: false, message: 'Insufficient balance or transfer failed.' });
-        }
-        
-        const newSenderBalance = parseFloat(debitRes.rows[0].balance);
-        
+        await client.query('UPDATE users SET balance = balance - $1 WHERE id = $2', [transferAmount, user.id]);
         // Credit recipient
-        await client.query(
-          'UPDATE users SET balance = balance + $1 WHERE id = $2',
-          [transferAmount, recipient.id]
-        );
+        await client.query('UPDATE users SET balance = balance + $1 WHERE id = $2', [transferAmount, recipient.id]);
         
         const reference = 'TRF' + Date.now() + Math.random().toString(36).substr(2, 6).toUpperCase();
-        const description = note ? `Transfer to ${recipientName}: ${note}` : `Transfer to ${recipientName}`;
-        const recipientDescription = note ? `Transfer from ${senderName}: ${note}` : `Transfer from ${senderName}`;
         
-        // Record sender transaction (debit)
-        await client.query(
-          `INSERT INTO transactions (user_id, type, category, amount, description, status, reference, balance_before, balance_after)
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
-          [userId, 'debit', 'transfer', transferAmount, description + ' (AI)', 'completed', reference, balance, newSenderBalance]
-        );
+        // Get balances for transaction records
+        const senderBal = await client.query('SELECT balance FROM users WHERE id = $1', [user.id]);
+        const newBalance = parseFloat(senderBal.rows[0].balance);
         
-        // Record recipient transaction (credit)
-        const recipientBalanceRes = await client.query('SELECT balance FROM users WHERE id = $1', [recipient.id]);
-        const recipientNewBalance = parseFloat(recipientBalanceRes.rows[0].balance);
-        const recipientOldBalance = recipientNewBalance - transferAmount;
-        
-        await client.query(
-          `INSERT INTO transactions (user_id, type, category, amount, description, status, reference, balance_before, balance_after)
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
-          [recipient.id, 'credit', 'transfer', transferAmount, recipientDescription, 'completed', reference + '-R', recipientOldBalance, recipientNewBalance]
-        );
+        // Record transactions
+        await client.query('INSERT INTO transactions (user_id, type, category, amount, description, status, reference, balance_after) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)',
+          [user.id, 'debit', 'transfer', transferAmount, `Transfer to ${recipientName}${note ? ': ' + note : ''} (via PAY ENGINE)`, 'completed', reference, newBalance]);
+        await client.query('INSERT INTO transactions (user_id, type, category, amount, description, status, reference) VALUES ($1, $2, $3, $4, $5, $6, $7)',
+          [recipient.id, 'credit', 'transfer', transferAmount, `Transfer from ${senderName}${note ? ': ' + note : ''}`, 'completed', reference + '-R']);
         
         await client.query('COMMIT');
         
-        console.log(`✅ AI Transfer: ₦${transferAmount} from ${senderName} to ${recipientName}`);
+        await logActivity(user.id, 'ai_transfer', req, { recipient: recipientName, amount: transferAmount });
         
-        return res.json({
-          success: true,
-          message: `₦${transferAmount.toLocaleString()} sent to ${recipientName}! Your new balance is ₦${newSenderBalance.toLocaleString()}.`,
-          newBalance: newSenderBalance
+        console.log(`💸 AI Transfer: ${senderName} → ${recipientName} ₦${transferAmount}`);
+        return res.json({ 
+          success: true, 
+          message: `✅ Done! ₦${transferAmount.toLocaleString()} sent to ${recipientName}! Your new balance is ₦${newBalance.toLocaleString()} 🎉`,
+          newBalance
         });
-        
-      } catch (err) {
+      } catch (txErr) {
         await client.query('ROLLBACK');
-        console.error('Transfer error:', err);
-        return res.json({ success: false, message: 'Transfer failed. Please try again.' });
+        console.error('Transfer error:', txErr);
+        return res.json({ success: false, message: 'Transfer failed. Please try again!' });
       } finally {
         client.release();
       }
     }
-
-    // ============ AIRTIME PURCHASE ============
-    if (action.type === 'airtime') {
-      const { network, phone, amount } = action;
+    
+    // ═══════════════════════════════════════════
+    // GET RECENT TRANSACTIONS
+    // ═══════════════════════════════════════════
+    if (action.type === 'transactions' || action.type === 'history') {
+      const txs = await pool.query(
+        'SELECT category, description, amount, type, created_at FROM transactions WHERE user_id = $1 ORDER BY created_at DESC LIMIT 5',
+        [user.id]
+      );
       
-      if (!network || !phone || !amount) {
-        return res.json({ success: false, message: 'Please provide network, phone number, and amount.' });
+      if (txs.rows.length === 0) {
+        return res.json({ success: true, message: 'No transactions yet! Start by funding your wallet 💳', transactions: [] });
       }
       
-      const airtimeAmount = parseFloat(amount);
-      if (airtimeAmount < 50) {
-        return res.json({ success: false, message: 'Minimum airtime is ₦50.' });
-      }
+      const txList = txs.rows.map((tx, i) => 
+        `${i + 1}. ${tx.type === 'credit' ? '➕' : '➖'} ₦${parseFloat(tx.amount).toLocaleString()} - ${tx.description?.slice(0, 30) || tx.category}`
+      ).join('\n');
       
-      // Get pricing markup
-      const pricingRes = await pool.query("SELECT value FROM settings WHERE key = 'pricing'");
-      const pricing = pricingRes.rows[0]?.value || { airtime_markup: 2 };
-      const markup = pricing.airtime_markup || 2;
-      const totalCost = Math.ceil(airtimeAmount * (1 + markup / 100));
-      
-      if (balance < totalCost) {
-        return res.json({ 
-          success: false, 
-          message: `Insufficient balance. You need ₦${totalCost.toLocaleString()} but have ₦${balance.toLocaleString()}.` 
-        });
-      }
-      
-      const networkMap = { 1: 'MTN', 2: 'GLO', 3: '9mobile', 4: 'Airtel' };
-      const networkName = networkMap[network] || 'Unknown';
-      
-      // Call DancityNG API
-      try {
-        const vtuRes = await axios.post('https://www.dancityng.com/api/topup/', {
-          network: parseInt(network),
-          mobile_number: phone.toString(),
-          amount: parseInt(airtimeAmount),
-          Ported_number: true,
-          airtime_type: 'VTU'
-        }, {
-          headers: {
-            'Authorization': `Token ${VTU_API_KEY}`,
-            'Content-Type': 'application/json'
-          },
-          timeout: 60000
-        });
-        
-        const vtuData = vtuRes.data;
-        console.log('VTU Response:', vtuData);
-        
-        if (vtuData.Status === 'successful' || vtuData.status === 'success') {
-          // Debit user
-          const newBalance = balance - totalCost;
-          await pool.query('UPDATE users SET balance = $1 WHERE id = $2', [newBalance, userId]);
-          
-          const reference = 'AIR' + Date.now() + Math.random().toString(36).substr(2, 6).toUpperCase();
-          await pool.query(
-            `INSERT INTO transactions (user_id, type, category, amount, description, status, reference, balance_before, balance_after)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
-            [userId, 'debit', 'airtime', totalCost, `${networkName} ₦${airtimeAmount} Airtime to ${phone} (AI)`, 'completed', reference, balance, newBalance]
-          );
-          
-          return res.json({
-            success: true,
-            message: `${networkName} ₦${airtimeAmount.toLocaleString()} airtime sent to ${phone}! Balance: ₦${newBalance.toLocaleString()}`,
-            newBalance: newBalance
-          });
-        } else {
-          return res.json({ success: false, message: vtuData.message || 'Airtime purchase failed. Please try again.' });
-        }
-      } catch (err) {
-        console.error('Airtime API error:', err.response?.data || err.message);
-        return res.json({ success: false, message: 'Network error. Please try again.' });
-      }
-    }
-
-    // ============ DATA PURCHASE ============
-    if (action.type === 'data') {
-      return res.json({
-        success: false,
-        message: `For data bundles, please use the Data page. I'll take you there!`,
-        action: { type: 'navigate', to: 'data' }
+      return res.json({ 
+        success: true, 
+        message: `📋 Your last ${txs.rows.length} transactions:\n\n${txList}`,
+        transactions: txs.rows
       });
     }
-
-    // ============ STUDY HUB PURCHASE ============
-    if (action.type === 'studyhub') {
-      const existingAccess = await pool.query(
-        "SELECT id FROM transactions WHERE user_id = $1 AND category = 'studyhub' AND status = 'completed' LIMIT 1",
-        [userId]
-      );
+    
+    // ═══════════════════════════════════════════
+    // GET DATA PLANS
+    // ═══════════════════════════════════════════
+    if (action.type === 'getPlans') {
+      const { network } = action;
+      if (!network) return res.json({ success: false, message: 'Which network? MTN, GLO, Airtel, or 9mobile?' });
       
-      if (existingAccess.rows.length > 0) {
-        return res.json({
-          success: false,
-          message: 'You already have lifetime access to AI Study Hub!'
-        });
-      }
+      const net = NETWORKS.find(n => n.id === parseInt(network));
+      if (!net) return res.json({ success: false, message: 'Invalid network' });
       
-      const cost = 1000;
-      if (balance < cost) {
-        return res.json({
-          success: false,
-          message: `Insufficient balance. AI Study Hub costs ₦${cost.toLocaleString()} but you have ₦${balance.toLocaleString()}.`
-        });
-      }
-      
-      const newBalance = balance - cost;
-      await pool.query('UPDATE users SET balance = $1 WHERE id = $2', [newBalance, userId]);
-      
-      const reference = 'STU' + Date.now();
-      await pool.query(
-        `INSERT INTO transactions (user_id, type, category, amount, description, status, reference, balance_before, balance_after)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
-        [userId, 'debit', 'studyhub', cost, 'AI Study Hub - Lifetime Access (AI)', 'completed', reference, balance, newBalance]
-      );
+      const plans = DATA_PLANS[parseInt(network)] || [];
+      const cheapestPlans = plans.slice(0, 6).map(p => 
+        `• ${p.size} (${p.type}) - ₦${p.price.toLocaleString()} [${p.validity}]`
+      ).join('\n');
       
       return res.json({
         success: true,
-        message: `AI Study Hub unlocked! You now have lifetime access. Balance: ₦${newBalance.toLocaleString()}`,
-        newBalance: newBalance
+        message: `📶 ${net.name} Data Plans:\n\n${cheapestPlans}\n\n...and ${plans.length - 6} more plans available!`,
+        plans: plans.slice(0, 10)
       });
     }
-
-    // ============ CBT ACCESS PURCHASE ============
-    if (action.type === 'cbt') {
-      const existingAccess = await pool.query(
-        'SELECT * FROM cbt_access WHERE user_id = $1',
-        [userId]
-      );
-      
-      if (existingAccess.rows.length > 0) {
-        return res.json({
-          success: false,
-          message: 'You already have access to JAMB CBT Practice!'
-        });
+    
+    // ═══════════════════════════════════════════
+    // NAVIGATION ACTIONS
+    // ═══════════════════════════════════════════
+    if (action.type === 'navigate') {
+      const validTargets = ['airtime', 'data', 'electricity', 'cable', 'kyc', 'education', 'giftcards', 'international', 'betting', 'fund-wallet', 'history', 'profile', 'studyhub'];
+      if (!action.to || !validTargets.includes(action.to)) {
+        return res.json({ success: false, message: 'Invalid navigation target' });
       }
-      
-      const cost = 2000;
-      if (balance < cost) {
-        return res.json({
-          success: false,
-          message: `Insufficient balance. JAMB CBT costs ₦${cost.toLocaleString()} but you have ₦${balance.toLocaleString()}.`
-        });
-      }
-      
-      const newBalance = balance - cost;
-      await pool.query('UPDATE users SET balance = $1 WHERE id = $2', [newBalance, userId]);
-      
-      await pool.query(
-        'INSERT INTO cbt_access (user_id, purchased_at) VALUES ($1, NOW())',
-        [userId]
-      );
-      
-      const reference = 'CBT' + Date.now();
-      await pool.query(
-        `INSERT INTO transactions (user_id, type, category, amount, description, status, reference, balance_before, balance_after)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
-        [userId, 'debit', 'cbt', cost, 'JAMB CBT Practice Access (AI)', 'completed', reference, balance, newBalance]
-      );
-      
-      return res.json({
-        success: true,
-        message: `JAMB CBT Practice unlocked! Access 3,749 questions. Balance: ₦${newBalance.toLocaleString()}`,
-        newBalance: newBalance
-      });
+      return res.json({ success: true, message: `Opening ${action.to}...`, navigate: action.to });
     }
-
-    // Unknown action type
-    return res.json({ success: false, message: `I can't do "${action.type}" yet. Try using the app directly.` });
-
-  } catch (err) {
-    console.error('AI Execute error:', err);
-    return res.json({ success: false, message: 'Something went wrong. Please try again.' });
+    
+    // ═══════════════════════════════════════════
+    // UNKNOWN ACTION
+    // ═══════════════════════════════════════════
+    console.log('🤖 Unknown action type:', action.type);
+    return res.json({ success: false, message: 'I don\'t know how to do that yet. But I\'m learning! 🧠' });
+    
+  } catch (e) {
+    console.error('AI Execute error:', e);
+    res.status(500).json({ error: 'Action failed', success: false, message: 'Something went wrong. Try again!' });
   }
 });
+
 // ===========================================
 // ANNOUNCEMENTS
 // ===========================================
@@ -5277,11 +5280,16 @@ app.get('/api/admin/settings/system', adminAuth, async (_, res) => {
       kyc_enabled: true,
       education_enabled: true,
       giftcards_enabled: true,
-      international_enabled: true
+      international_enabled: true,
+      betting_enabled: true,
+      welcome_bonus_enabled: false,
+      welcome_bonus_amount: 0,
+      funding_bonus_enabled: false,
+      funding_bonus_percent: 0
     };
     res.json({ settings: { ...defaults, ...(r.rows[0]?.value || {}) } });
   } catch (e) {
-    res.json({ settings: { maintenance_mode: false, payment_enabled: true, airtime_enabled: true, data_enabled: true, electricity_enabled: true, cable_enabled: true, kyc_enabled: true, education_enabled: true, giftcards_enabled: true, international_enabled: true } });
+    res.json({ settings: { maintenance_mode: false, payment_enabled: true, airtime_enabled: true, data_enabled: true, electricity_enabled: true, cable_enabled: true, kyc_enabled: true, education_enabled: true, giftcards_enabled: true, international_enabled: true, betting_enabled: true, welcome_bonus_enabled: false, welcome_bonus_amount: 0, funding_bonus_enabled: false, funding_bonus_percent: 0 } });
   }
 });
 
@@ -5564,6 +5572,643 @@ console.log(`   Email:    ${RESEND_API_KEY ? '✅' : '⚠️'}`);
 console.log(`   Data Plans: 57 plans (MTN:31, GLO:11, 9mobile:6, Airtel:9)`);
 console.log(`   P2P Transfer: ✅`);
 console.log(`   AI Study Hub: ✅ (₦1,000)`);
+
+// Import question bank
+import { createRequire } from 'module';
+const require = createRequire(import.meta.url);
+const { CBT_QUESTIONS, getRandomQuestions } = require('./cbt-questions.cjs');
+
+// ===========================================
+// CBT CONFIGURATION
+// ===========================================
+const CBT_CONFIG = {
+  PRICE: 2000,                    // ₦2,000 for CBT access
+  EXAM_DURATION: 7200,            // 2 hours in seconds
+  ENGLISH_QUESTIONS: 60,          // English is compulsory
+  OTHER_QUESTIONS: 40,            // Other 3 subjects
+  TOTAL_QUESTIONS: 180,           // 60 + (40 × 3)
+  TOTAL_MARKS: 400,               // JAMB total marks
+  MARKS_PER_QUESTION: 400 / 180   // ≈ 2.222
+};
+
+// Subject configuration
+const CBT_SUBJECTS = {
+  'use-of-english': { name: 'Use of English', questions: 60, required: true },
+  'mathematics': { name: 'Mathematics', questions: 40 },
+  'physics': { name: 'Physics', questions: 40 },
+  'chemistry': { name: 'Chemistry', questions: 40 },
+  'biology': { name: 'Biology', questions: 40 },
+  'government': { name: 'Government', questions: 40 },
+  'literature-in-english': { name: 'Literature in English', questions: 40 },
+  'accounting': { name: 'Accounting', questions: 40 },
+  'commerce': { name: 'Commerce', questions: 40 },
+  'geography': { name: 'Geography', questions: 40 },
+  'computer-studies': { name: 'Computer Studies', questions: 40 },
+};
+
+// In-memory session storage (for active exams)
+const examSessions = new Map();
+
+// Cleanup old sessions every 30 minutes
+setInterval(() => {
+  const now = Date.now();
+  const THREE_HOURS = 3 * 60 * 60 * 1000;
+  for (const [sessionId, session] of examSessions) {
+    if (now - session.startedAt > THREE_HOURS) {
+      examSessions.delete(sessionId);
+      console.log(`📚 Cleaned up expired session: ${sessionId.slice(-8)}`);
+    }
+  }
+}, 30 * 60 * 1000);
+
+// ===========================================
+// CBT DATABASE TABLES
+// ===========================================
+// Add this to your initDB function:
+/*
+    await c.query(`
+      CREATE TABLE IF NOT EXISTS cbt_access (
+        id SERIAL PRIMARY KEY,
+        user_id INTEGER REFERENCES users(id),
+        amount_paid DECIMAL(10,2),
+        reference VARCHAR(100),
+        purchased_at TIMESTAMP DEFAULT NOW()
+      )
+    `);
+    
+    await c.query(`
+      CREATE TABLE IF NOT EXISTS cbt_sessions (
+        id SERIAL PRIMARY KEY,
+        session_id VARCHAR(255) UNIQUE,
+        user_id INTEGER,
+        correct_answers JSONB,
+        subjects JSONB,
+        created_at TIMESTAMP DEFAULT NOW()
+      )
+    `);
+    
+    await c.query(`
+      CREATE TABLE IF NOT EXISTS cbt_results (
+        id SERIAL PRIMARY KEY,
+        user_id INTEGER REFERENCES users(id),
+        subjects JSONB,
+        answers JSONB,
+        scores JSONB,
+        total_score INTEGER,
+        total_questions INTEGER,
+        time_used INTEGER,
+        created_at TIMESTAMP DEFAULT NOW()
+      )
+    `);
+*/
+
+// ===========================================
+// CBT ROUTES
+// ===========================================
+
+// Check if user has CBT access
+app.get('/api/cbt/access', auth, async (req, res) => {
+  try {
+    const result = await pool.query(
+      'SELECT * FROM cbt_access WHERE user_id = $1',
+      [req.user.id]
+    );
+    
+    if (result.rows.length > 0) {
+      return res.json({
+        hasAccess: true,
+        purchasedAt: result.rows[0].purchased_at
+      });
+    }
+    
+    res.json({ hasAccess: false });
+  } catch (e) {
+    console.error('CBT access check error:', e);
+    res.status(500).json({ error: 'Failed to check access' });
+  }
+});
+
+// Purchase CBT access
+app.post('/api/cbt/purchase', auth, transactionLimiter, async (req, res) => {
+  try {
+    // Check if already purchased
+    const existing = await pool.query(
+      'SELECT * FROM cbt_access WHERE user_id = $1',
+      [req.user.id]
+    );
+    
+    if (existing.rows.length > 0) {
+      return res.json({
+        success: true,
+        message: 'You already have CBT access!'
+      });
+    }
+    
+    // Check balance
+    if (parseFloat(req.user.balance) < CBT_CONFIG.PRICE) {
+      return res.status(400).json({
+        error: `Insufficient balance. Need ₦${CBT_CONFIG.PRICE.toLocaleString()}`
+      });
+    }
+    
+    // Debit wallet
+    const debit = await debitWallet(
+      req.user.id,
+      CBT_CONFIG.PRICE,
+      'cbt',
+      'JAMB CBT Practice - Lifetime Access',
+      { type: 'cbt_access' },
+      0
+    );
+    
+    if (!debit.success) {
+      return res.status(400).json({ error: debit.error });
+    }
+    
+    // Grant access
+    await pool.query(
+      'INSERT INTO cbt_access (user_id, amount_paid, reference) VALUES ($1, $2, $3)',
+      [req.user.id, CBT_CONFIG.PRICE, debit.reference]
+    );
+    
+    console.log(`📚 CBT access purchased: User ${req.user.id}`);
+    
+    res.json({
+      success: true,
+      message: 'CBT access purchased successfully!',
+      newBalance: debit.newBalance
+    });
+  } catch (e) {
+    console.error('CBT purchase error:', e);
+    res.status(500).json({ error: 'Purchase failed' });
+  }
+});
+
+// Get available subjects
+app.get('/api/cbt/subjects', auth, (req, res) => {
+  const subjects = Object.entries(CBT_SUBJECTS).map(([id, config]) => ({
+    id,
+    name: config.name,
+    questions: config.questions,
+    required: config.required || false,
+    available: (CBT_QUESTIONS[id]?.length || 0) > 0,
+    questionCount: CBT_QUESTIONS[id]?.length || 0
+  }));
+  
+  res.json({ success: true, subjects });
+});
+
+// Start CBT exam
+app.post('/api/cbt/start', auth, async (req, res) => {
+  try {
+    const { subjects } = req.body;
+    
+    // Validate: exactly 4 subjects
+    if (!subjects || !Array.isArray(subjects) || subjects.length !== 4) {
+      return res.status(400).json({
+        error: 'You must select exactly 4 subjects (English + 3 others)'
+      });
+    }
+    
+    // Validate: English is compulsory
+    if (!subjects.includes('use-of-english')) {
+      return res.status(400).json({
+        error: 'Use of English is compulsory'
+      });
+    }
+    
+    // Check CBT access
+    const access = await pool.query(
+      'SELECT * FROM cbt_access WHERE user_id = $1',
+      [req.user.id]
+    );
+    
+    if (access.rows.length === 0) {
+      return res.status(403).json({
+        error: 'CBT access required. Please purchase access first.'
+      });
+    }
+    
+    console.log(`\n📚 ========== CBT EXAM START ==========`);
+    console.log(`📚 User: ${req.user.id}`);
+    console.log(`📚 Subjects: ${subjects.join(', ')}`);
+    
+    // Generate unique session ID
+    const sessionId = `cbt_${req.user.id}_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+    
+    // Build exam questions and correct answers
+    const examQuestions = {};      // What we send to frontend (no answers)
+    const correctAnswers = {};     // What we store (the answers)
+    let totalQuestionCount = 0;
+    
+    for (const subject of subjects) {
+      const config = CBT_SUBJECTS[subject];
+      if (!config) {
+        console.warn(`📚 Unknown subject: ${subject}`);
+        continue;
+      }
+      
+      // Determine question count
+      const questionCount = subject === 'use-of-english'
+        ? CBT_CONFIG.ENGLISH_QUESTIONS
+        : CBT_CONFIG.OTHER_QUESTIONS;
+      
+      // Get random questions from bank
+      const questions = getRandomQuestions(subject, questionCount);
+      
+      if (questions.length === 0) {
+        console.warn(`📚 No questions available for: ${subject}`);
+        continue;
+      }
+      
+      // Initialize storage
+      correctAnswers[subject] = {};
+      examQuestions[subject] = [];
+      
+      // Process each question
+      questions.forEach((q, index) => {
+        // The question ID comes from getRandomQuestions
+        const questionId = q.id;
+        
+        // Store the correct answer (keyed by question ID)
+        correctAnswers[subject][questionId] = q.correctAnswer;
+        
+        // Add to exam questions (WITHOUT the correct answer)
+        examQuestions[subject].push({
+          id: questionId,           // SAME ID used for correctAnswers
+          question: q.question,
+          options: q.options
+          // NOTE: No correctAnswer sent to frontend!
+        });
+        
+        // Debug: log first question of each subject
+        if (index === 0) {
+          console.log(`📚 ${subject} sample: ID="${questionId}", answer=${q.correctAnswer}`);
+        }
+      });
+      
+      totalQuestionCount += questions.length;
+      console.log(`📚 ${subject}: ${questions.length} questions loaded`);
+    }
+    
+    if (totalQuestionCount === 0) {
+      return res.status(500).json({
+        error: 'Failed to load questions. Please try again.'
+      });
+    }
+    
+    // Store session in memory
+    examSessions.set(sessionId, {
+      userId: req.user.id,
+      subjects,
+      correctAnswers,
+      startedAt: Date.now(),
+      totalQuestions: totalQuestionCount
+    });
+    
+    // Also persist to database (survives server restarts)
+    await pool.query(
+      `INSERT INTO cbt_sessions (session_id, user_id, correct_answers, subjects)
+       VALUES ($1, $2, $3, $4)
+       ON CONFLICT (session_id) DO NOTHING`,
+      [sessionId, req.user.id, JSON.stringify(correctAnswers), JSON.stringify(subjects)]
+    );
+    
+    console.log(`📚 Session created: ${sessionId.slice(-12)}`);
+    console.log(`📚 Total questions: ${totalQuestionCount}`);
+    console.log(`📚 ======================================\n`);
+    
+    res.json({
+      success: true,
+      examSessionId: sessionId,
+      questions: examQuestions,
+      totalTime: CBT_CONFIG.EXAM_DURATION,
+      startedAt: new Date().toISOString()
+    });
+    
+  } catch (e) {
+    console.error('CBT start error:', e);
+    res.status(500).json({ error: 'Failed to start exam' });
+  }
+});
+
+// Submit CBT exam
+app.post('/api/cbt/submit', auth, async (req, res) => {
+  try {
+    const { examSessionId, answers, timeUsed } = req.body;
+    
+    console.log(`\n📚 ========== CBT SUBMIT ==========`);
+    console.log(`📚 Session: ${examSessionId?.slice(-12) || 'NONE'}`);
+    
+    if (!answers || typeof answers !== 'object') {
+      return res.status(400).json({ error: 'Invalid submission - no answers provided' });
+    }
+    
+    // Try to get session from memory first
+    let correctAnswers = {};
+    let sessionSubjects = [];
+    let sessionFound = false;
+    
+    if (examSessionId && examSessions.has(examSessionId)) {
+      // Found in memory
+      const session = examSessions.get(examSessionId);
+      correctAnswers = session.correctAnswers;
+      sessionSubjects = session.subjects;
+      examSessions.delete(examSessionId); // Clear after use
+      sessionFound = true;
+      console.log(`📚 ✅ Session found in memory`);
+    } else if (examSessionId) {
+      // Try database
+      console.log(`📚 Session not in memory, checking database...`);
+      const dbSession = await pool.query(
+        'SELECT correct_answers, subjects FROM cbt_sessions WHERE session_id = $1',
+        [examSessionId]
+      );
+      
+      if (dbSession.rows.length > 0) {
+        correctAnswers = typeof dbSession.rows[0].correct_answers === 'string'
+          ? JSON.parse(dbSession.rows[0].correct_answers)
+          : dbSession.rows[0].correct_answers;
+        sessionSubjects = typeof dbSession.rows[0].subjects === 'string'
+          ? JSON.parse(dbSession.rows[0].subjects)
+          : dbSession.rows[0].subjects;
+        
+        // Clean up
+        await pool.query('DELETE FROM cbt_sessions WHERE session_id = $1', [examSessionId]);
+        sessionFound = true;
+        console.log(`📚 ✅ Session recovered from database`);
+      }
+    }
+    
+    if (!sessionFound) {
+      console.log(`📚 ❌ Session not found!`);
+      return res.status(400).json({
+        error: 'Exam session not found or expired. Please start a new exam.'
+      });
+    }
+    
+    // ===========================================
+    // SCORING LOGIC
+    // ===========================================
+    console.log(`📚 Subjects: ${sessionSubjects.join(', ')}`);
+    
+    const scores = {};
+    let totalCorrect = 0;
+    let totalAnswered = 0;
+    
+    for (const subject of sessionSubjects) {
+      const subjectAnswers = answers[subject] || {};
+      const subjectCorrect = correctAnswers[subject] || {};
+      
+      let correct = 0;
+      const answered = Object.keys(subjectAnswers).length;
+      const expected = subject === 'use-of-english'
+        ? CBT_CONFIG.ENGLISH_QUESTIONS
+        : CBT_CONFIG.OTHER_QUESTIONS;
+      
+      console.log(`\n📚 SCORING: ${subject}`);
+      console.log(`📚   Expected: ${expected} questions`);
+      console.log(`📚   Answered: ${answered} questions`);
+      
+      // Compare each answer
+      for (const [questionId, userAnswer] of Object.entries(subjectAnswers)) {
+        const correctAnswer = subjectCorrect[questionId];
+        
+        // Convert both to numbers for comparison
+        const userNum = Number(userAnswer);
+        const correctNum = Number(correctAnswer);
+        
+        const isCorrect = correctAnswer !== undefined && userNum === correctNum;
+        
+        // Debug: log first few comparisons
+        if (Object.keys(subjectAnswers).indexOf(questionId) < 3) {
+          console.log(`📚   Q[${questionId.slice(-20)}]: user=${userNum}, correct=${correctNum}, match=${isCorrect}`);
+        }
+        
+        if (isCorrect) {
+          correct++;
+        }
+      }
+      
+      scores[subject] = {
+        correct,
+        answered,
+        expected,
+        percentage: Math.round((correct / expected) * 100)
+      };
+      
+      totalCorrect += correct;
+      totalAnswered += answered;
+      
+      console.log(`📚   Result: ${correct}/${answered} correct (${scores[subject].percentage}%)`);
+    }
+    
+    // Calculate JAMB score
+    // IMPORTANT: Score is out of 400 based on 180 total questions
+    // Each correct = 400/180 ≈ 2.222 marks
+    const jambScore = Math.round(totalCorrect * CBT_CONFIG.MARKS_PER_QUESTION);
+    const overallPercentage = Math.round((jambScore / CBT_CONFIG.TOTAL_MARKS) * 100);
+    
+    console.log(`\n📚 ========== FINAL RESULT ==========`);
+    console.log(`📚 Correct: ${totalCorrect}/${CBT_CONFIG.TOTAL_QUESTIONS}`);
+    console.log(`📚 Answered: ${totalAnswered}/${CBT_CONFIG.TOTAL_QUESTIONS}`);
+    console.log(`📚 JAMB Score: ${jambScore}/${CBT_CONFIG.TOTAL_MARKS}`);
+    console.log(`📚 Percentage: ${overallPercentage}%`);
+    console.log(`📚 ====================================\n`);
+    
+    // Save result to database
+    const result = await pool.query(
+      `INSERT INTO cbt_results 
+       (user_id, subjects, answers, scores, total_score, total_questions, time_used)
+       VALUES ($1, $2, $3, $4, $5, $6, $7)
+       RETURNING id`,
+      [
+        req.user.id,
+        JSON.stringify(sessionSubjects),
+        JSON.stringify(answers),
+        JSON.stringify(scores),
+        totalCorrect,
+        totalAnswered,
+        timeUsed || 0
+      ]
+    );
+    
+    res.json({
+      success: true,
+      resultId: result.rows[0].id,
+      scores,
+      totalCorrect,
+      totalAnswered,
+      totalExpected: CBT_CONFIG.TOTAL_QUESTIONS,
+      jambScore,
+      maxScore: CBT_CONFIG.TOTAL_MARKS,
+      percentage: overallPercentage,
+      marksPerQuestion: CBT_CONFIG.MARKS_PER_QUESTION.toFixed(3),
+      timeUsed
+    });
+    
+  } catch (e) {
+    console.error('CBT submit error:', e);
+    res.status(500).json({ error: 'Failed to submit exam' });
+  }
+});
+
+// Get CBT history
+app.get('/api/cbt/history', auth, async (req, res) => {
+  try {
+    const results = await pool.query(
+      `SELECT id, subjects, scores, total_score, total_questions, time_used, created_at
+       FROM cbt_results
+       WHERE user_id = $1
+       ORDER BY created_at DESC
+       LIMIT 20`,
+      [req.user.id]
+    );
+    
+    // Calculate JAMB scores for each result
+    const history = results.rows.map(row => ({
+      ...row,
+      jambScore: Math.round(row.total_score * CBT_CONFIG.MARKS_PER_QUESTION),
+      maxScore: CBT_CONFIG.TOTAL_MARKS
+    }));
+    
+    res.json({ success: true, results: history });
+  } catch (e) {
+    console.error('CBT history error:', e);
+    res.status(500).json({ error: 'Failed to get history' });
+  }
+});
+
+// AI Analysis of CBT results
+app.post('/api/cbt/analyse', auth, aiLimiter, async (req, res) => {
+  try {
+    const { resultId } = req.body;
+    
+    if (!OPENAI_API_KEY) {
+      return res.status(400).json({ error: 'AI analysis not configured' });
+    }
+    
+    const exam = await pool.query(
+      'SELECT * FROM cbt_results WHERE id = $1 AND user_id = $2',
+      [resultId, req.user.id]
+    );
+    
+    if (exam.rows.length === 0) {
+      return res.status(404).json({ error: 'Result not found' });
+    }
+    
+    const result = exam.rows[0];
+    const scores = typeof result.scores === 'string' ? JSON.parse(result.scores) : result.scores;
+    const subjects = typeof result.subjects === 'string' ? JSON.parse(result.subjects) : result.subjects;
+    
+    // Build analysis prompt
+    const subjectDetails = subjects.map(subj => {
+      const data = scores[subj];
+      const config = CBT_SUBJECTS[subj];
+      return `${config?.name || subj}: ${data.correct}/${data.expected} (${data.percentage}%)`;
+    }).join('\n');
+    
+    const jambScore = Math.round(result.total_score * CBT_CONFIG.MARKS_PER_QUESTION);
+    const percentage = Math.round((jambScore / CBT_CONFIG.TOTAL_MARKS) * 100);
+    
+    const prompt = `Analyze this JAMB mock exam result:
+
+SUBJECT SCORES:
+${subjectDetails}
+
+OVERALL: ${result.total_score}/${CBT_CONFIG.TOTAL_QUESTIONS} correct
+JAMB SCORE: ${jambScore}/${CBT_CONFIG.TOTAL_MARKS} (${percentage}%)
+
+Write as a caring but honest Nigerian teacher. Be direct about performance.
+If below 200: be firm about needing more work.
+If above 250: acknowledge effort but push for higher.
+
+Cover:
+1. Honest assessment (2 sentences)
+2. What they did okay (brief)
+3. Where they're struggling and why it matters
+4. Specific study advice for weak subjects
+5. Firm encouragement
+
+Use Nigerian English naturally. No bullet points or markdown. Plain paragraphs only. Under 300 words.`;
+
+    const openaiRes = await axios.post('https://api.openai.com/v1/chat/completions', {
+      model: 'gpt-4o',
+      messages: [
+        {
+          role: 'system',
+          content: 'You are a strict but caring Nigerian teacher giving JAMB exam feedback. Speak directly, no markdown.'
+        },
+        { role: 'user', content: prompt }
+      ],
+      max_tokens: 800,
+      temperature: 0.7
+    }, {
+      headers: {
+        'Authorization': `Bearer ${OPENAI_API_KEY}`,
+        'Content-Type': 'application/json'
+      },
+      timeout: 30000
+    });
+    
+    const analysis = openaiRes.data.choices[0].message.content.trim();
+    
+    res.json({ success: true, analysis });
+    
+  } catch (e) {
+    console.error('CBT analysis error:', e);
+    res.status(500).json({ error: 'Analysis failed' });
+  }
+});
+
+// AI Chat for CBT tutoring
+app.post('/api/cbt/chat', auth, aiLimiter, async (req, res) => {
+  try {
+    const { message, history = [] } = req.body;
+    
+    if (!OPENAI_API_KEY) {
+      return res.status(400).json({ error: 'AI chat not configured' });
+    }
+    
+    const chatHistory = history.slice(-8).map(m =>
+      `${m.role === 'user' ? 'Student' : 'Teacher'}: ${m.text}`
+    ).join('\n');
+    
+    const prompt = `${chatHistory ? 'Recent conversation:\n' + chatHistory + '\n\n' : ''}Student asks: ${message}
+
+Reply as their JAMB prep teacher. Be helpful, direct, use Nigerian English naturally. Keep it conversational and under 150 words. No bullet points.`;
+
+    const openaiRes = await axios.post('https://api.openai.com/v1/chat/completions', {
+      model: 'gpt-4o',
+      messages: [
+        {
+          role: 'system',
+          content: 'You are a Nigerian teacher helping students prepare for JAMB. Be friendly but firm. No markdown.'
+        },
+        { role: 'user', content: prompt }
+      ],
+      max_tokens: 300,
+      temperature: 0.8
+    }, {
+      headers: {
+        'Authorization': `Bearer ${OPENAI_API_KEY}`,
+        'Content-Type': 'application/json'
+      },
+      timeout: 20000
+    });
+    
+    const reply = openaiRes.data.choices[0].message.content.trim();
+    
+    res.json({ success: true, reply });
+    
+  } catch (e) {
+    console.error('CBT chat error:', e);
+    res.status(500).json({ error: 'Chat failed' });
+  }
+});
+
+console.log(`   JAMB CBT: ✅ (${Object.keys(CBT_SUBJECTS).length} subjects, ${Object.values(CBT_QUESTIONS).reduce((a, b) => a + b.length, 0)} questions)`);
+
 
 initDB().then(() => {
   app.listen(PORT, () => console.log(`\n🚀 Server: http://localhost:${PORT}\n`));
