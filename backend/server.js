@@ -1648,20 +1648,32 @@ app.post('/api/wallet/fund/test', auth, async (req, res) => {
     let bonusAmount = 0;
     let bonusPercent = 0;
     try {
+      console.log('🔍 Checking funding bonus settings...');
       const systemSettings = await pool.query("SELECT value FROM settings WHERE key = 'system'");
+      console.log('🔍 Settings query result:', systemSettings.rows.length, 'rows');
+      
       if (systemSettings.rows.length > 0) {
         const settings = systemSettings.rows[0].value;
+        console.log('🔍 Settings found:', JSON.stringify(settings));
+        console.log('🔍 funding_bonus_enabled:', settings.funding_bonus_enabled);
+        console.log('🔍 funding_bonus_percent:', settings.funding_bonus_percent);
+        
         if (settings.funding_bonus_enabled && settings.funding_bonus_percent > 0) {
           bonusPercent = parseFloat(settings.funding_bonus_percent);
           bonusAmount = fundAmount * (bonusPercent / 100);
           console.log(`🎁 Funding bonus: ${bonusPercent}% = ₦${bonusAmount.toFixed(2)}`);
+        } else {
+          console.log('🔍 Bonus not applied - enabled:', settings.funding_bonus_enabled, 'percent:', settings.funding_bonus_percent);
         }
+      } else {
+        console.log('🔍 No system settings found in database');
       }
     } catch (e) {
       console.log('⚠️ Could not check funding bonus settings:', e.message);
     }
     
     const totalCredit = fundAmount + bonusAmount;
+    console.log(`💰 Total to credit: ₦${fundAmount} + ₦${bonusAmount} = ₦${totalCredit}`);
     
     const result = await creditWallet(
       req.user.id, 
@@ -3401,8 +3413,9 @@ app.post('/api/giftcards/purchase', auth, transactionLimiter, checkMaintenance, 
 
     // Check balance
     if (parseFloat(user.balance) < totalCost) {
+      console.log(`🎁 Insufficient balance: User has ₦${parseFloat(user.balance).toLocaleString()}, needs ₦${totalCost.toLocaleString()}`);
       return res.status(400).json({ 
-        error: 'Insufficient balance',
+        error: `Insufficient balance. You need ₦${totalCost.toLocaleString()} but have ₦${parseFloat(user.balance).toLocaleString()}`,
         required: totalCost,
         balance: parseFloat(user.balance)
       });
@@ -3413,9 +3426,9 @@ app.post('/api/giftcards/purchase', auth, transactionLimiter, checkMaintenance, 
 
     console.log(`\n🎁 GIFT CARD PURCHASE:`);
     console.log(`🎁 Product: ${product.productName}`);
-    console.log(`🎁 Amount: ${recipientCurrency} ${amount} → costs $${costUSD} USD`);
+    console.log(`🎁 Amount: ${recipientCurrency} ${amount}`);
     console.log(`🎁 Rate: $1 USD = ₦${ngnRate} (${source})`);
-    console.log(`🎁 Cost: ₦${Math.ceil(costNGN)} + ${markup}% markup = ₦${totalCost}`);
+    console.log(`🎁 Cost: ₦${Math.ceil(baseNGN)} + ${markup}% markup = ₦${totalCost}`);
     console.log(`🎁 Recipient: ${recipientEmail}`);
 
     // Place order with Reloadly
@@ -5297,6 +5310,8 @@ app.put('/api/admin/settings/system', adminAuth, async (req, res) => {
   try {
     const { password, action, status } = req.body;
     
+    console.log('🔧 Admin settings update request:', JSON.stringify(req.body));
+    
     if (action === 'maintenance' || action === 'payment') {
       if (password !== ADMIN_PASSWORD) {
         return res.status(401).json({ error: 'Invalid password' });
@@ -5304,13 +5319,18 @@ app.put('/api/admin/settings/system', adminAuth, async (req, res) => {
     }
     
     const current = await getSystemStatus();
+    console.log('🔧 Current settings:', JSON.stringify(current));
+    
     const newSettings = { ...current, ...(status || req.body.settings) };
+    console.log('🔧 New settings to save:', JSON.stringify(newSettings));
     
     await pool.query(
       `INSERT INTO settings (key, value) VALUES ('system', $1) 
        ON CONFLICT (key) DO UPDATE SET value = $1, updated_at = NOW()`,
       [JSON.stringify(newSettings)]
     );
+    
+    console.log('🔧 Settings saved successfully');
     
     if (action === 'maintenance') {
       const msg = newSettings.maintenance_mode ? '🔴 MAINTENANCE MODE ENABLED' : '🟢 MAINTENANCE MODE DISABLED';
@@ -5324,11 +5344,9 @@ app.put('/api/admin/settings/system', adminAuth, async (req, res) => {
       console.log(`🔧 ${msg}`);
       console.log(`🔧 Time: ${new Date().toLocaleString()}`);
       console.log(`🔧 ========================================\n`);
-    } else {
-      console.log('🔧 System settings updated:', newSettings);
     }
     
-    res.json({ success: true, status: newSettings, message: 'Settings updated' });
+    res.json({ success: true, status: newSettings, settings: newSettings, message: 'Settings updated' });
   } catch (e) {
     console.error('System settings error:', e);
     res.status(500).json({ error: 'Failed' });
