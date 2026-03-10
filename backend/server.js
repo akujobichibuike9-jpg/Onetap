@@ -96,6 +96,37 @@ const RESEND_API_KEY = process.env.RESEND_API_KEY;
 const FROM_EMAIL = process.env.FROM_EMAIL || 'OneTap <onboarding@resend.dev>';
 
 // ===========================================
+// TERMII SMS CONFIGURATION (Phone OTP) - DISABLED
+// ===========================================
+// const TERMII_API_KEY = process.env.TERMII_API_KEY;
+// const TERMII_SENDER_ID = process.env.TERMII_SENDER_ID || 'OneTap';
+
+// ===========================================
+// OTP STORAGE (In-Memory with expiry)
+// ===========================================
+const otpStore = new Map(); // { email: { code, expiresAt, verified } }
+
+// Clean expired OTPs every 5 minutes
+setInterval(() => {
+  const now = Date.now();
+  for (const [key, value] of otpStore.entries()) {
+    if (value.expiresAt < now) {
+      otpStore.delete(key);
+    }
+  }
+}, 5 * 60 * 1000);
+
+// Generate 6-digit OTP
+function generateOTP() {
+  return Math.floor(100000 + Math.random() * 900000).toString();
+}
+
+// ===========================================
+// IP BLOCKING STORAGE (For registration)
+// ===========================================
+const registeredIPs = new Map(); // { ip: { userId, registeredAt } }
+
+// ===========================================
 // RELOADLY GIFT CARDS CONFIGURATION
 // ===========================================
 const RELOADLY_CLIENT_ID = process.env.RELOADLY_CLIENT_ID;
@@ -194,7 +225,11 @@ async function initDB() {
       await c.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS virtual_account_ref VARCHAR(100)`);
       await c.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS reset_otp VARCHAR(10)`);
       await c.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS reset_expires TIMESTAMP`);
-    } catch (e) {}
+      await c.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS registration_ip VARCHAR(50)`);
+      console.log('✅ Database columns verified (including registration_ip)');
+    } catch (e) {
+      console.log('⚠️ Column migration error:', e.message);
+    }
     
     await c.query(`
       CREATE TABLE IF NOT EXISTS transactions (
@@ -616,11 +651,12 @@ const getSystemStatus = async () => {
       welcome_bonus_enabled: false,
       welcome_bonus_amount: 0,
       funding_bonus_enabled: false,
-      funding_bonus_percent: 0
+      funding_bonus_percent: 0,
+      ip_restriction_enabled: true
     };
     return { ...defaults, ...(r.rows[0]?.value || {}) };
   } catch (e) {
-    return { maintenance_mode: false, payment_enabled: true, education_enabled: true, giftcards_enabled: true, betting_enabled: true, welcome_bonus_enabled: false, welcome_bonus_amount: 0, funding_bonus_enabled: false, funding_bonus_percent: 0 };
+    return { maintenance_mode: false, payment_enabled: true, education_enabled: true, giftcards_enabled: true, betting_enabled: true, welcome_bonus_enabled: false, welcome_bonus_amount: 0, funding_bonus_enabled: false, funding_bonus_percent: 0, ip_restriction_enabled: true };
   }
 };
 
@@ -1311,6 +1347,136 @@ app.get('/api/settings/exchange-rates', async (_, res) => {
 // ===========================================
 // AUTH ROUTES
 // ===========================================
+
+// ===========================================
+// OTP ENDPOINTS
+// ===========================================
+
+// Send OTP (Email Only)
+app.post('/api/auth/send-otp', authLimiter, async (req, res) => {
+  try {
+    const { email } = req.body;
+    
+    if (!email) {
+      return res.status(400).json({ error: 'Email is required' });
+    }
+    
+    const identifier = email.toLowerCase().trim();
+    
+    // Check if email already registered
+    const exists = await pool.query('SELECT id FROM users WHERE email=$1', [identifier]);
+    if (exists.rows.length) {
+      return res.status(400).json({ error: 'This email is already registered. Please login instead.' });
+    }
+    
+    // Generate OTP
+    const otp = generateOTP();
+    const expiresAt = Date.now() + 10 * 60 * 1000; // 10 minutes
+    
+    // Store OTP
+    otpStore.set(identifier, { code: otp, expiresAt, verified: false });
+    
+    console.log(`📨 OTP generated for email: ${identifier} → ${otp}`);
+    
+    // Send via Resend
+    if (!RESEND_API_KEY) {
+      console.log('⚠️ RESEND_API_KEY not set, OTP:', otp);
+      return res.json({ success: true, message: 'OTP sent to your email', dev_otp: process.env.NODE_ENV === 'development' ? otp : undefined });
+    }
+    
+    try {
+      await axios.post('https://api.resend.com/emails', {
+        from: FROM_EMAIL,
+        to: identifier,
+        subject: 'Your OneTap Verification Code',
+        html: `
+          <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto; padding: 20px;">
+            <div style="background: linear-gradient(135deg, #8B5CF6, #06B6D4); padding: 30px; border-radius: 15px; text-align: center;">
+              <h1 style="color: white; margin: 0;">OneTap</h1>
+              <p style="color: rgba(255,255,255,0.8); margin: 10px 0 0 0;">Verification Code</p>
+            </div>
+            <div style="padding: 30px; background: #f9f9f9; border-radius: 0 0 15px 15px;">
+              <p style="color: #333; font-size: 16px;">Your verification code is:</p>
+              <div style="background: #8B5CF6; color: white; font-size: 32px; font-weight: bold; padding: 20px; border-radius: 10px; text-align: center; letter-spacing: 8px;">
+                ${otp}
+              </div>
+              <p style="color: #666; font-size: 14px; margin-top: 20px;">This code expires in 10 minutes.</p>
+              <p style="color: #999; font-size: 12px;">If you didn't request this code, please ignore this email.</p>
+            </div>
+          </div>
+        `
+      }, {
+        headers: { 'Authorization': `Bearer ${RESEND_API_KEY}`, 'Content-Type': 'application/json' }
+      });
+      
+      console.log(`✅ OTP email sent to ${identifier}`);
+      res.json({ success: true, message: 'OTP sent to your email' });
+    } catch (emailErr) {
+      console.error('❌ Email OTP error:', emailErr.response?.data || emailErr.message);
+      res.status(500).json({ error: 'Failed to send OTP. Please try again.' });
+    }
+    
+  } catch (e) {
+    console.error('❌ Send OTP error:', e.message);
+    res.status(500).json({ error: 'Failed to send OTP' });
+  }
+});
+
+// Verify OTP (Email Only)
+app.post('/api/auth/verify-otp', authLimiter, async (req, res) => {
+  try {
+    const { email, otp } = req.body;
+    
+    if (!email || !otp) {
+      return res.status(400).json({ error: 'Email and OTP are required' });
+    }
+    
+    const identifier = email.toLowerCase().trim();
+    const storedOTP = otpStore.get(identifier);
+    
+    if (!storedOTP) {
+      return res.status(400).json({ error: 'OTP expired or not found. Please request a new one.' });
+    }
+    
+    if (storedOTP.expiresAt < Date.now()) {
+      otpStore.delete(identifier);
+      return res.status(400).json({ error: 'OTP has expired. Please request a new one.' });
+    }
+    
+    if (storedOTP.code !== otp.toString()) {
+      return res.status(400).json({ error: 'Invalid OTP. Please check and try again.' });
+    }
+    
+    // Mark as verified
+    storedOTP.verified = true;
+    otpStore.set(identifier, storedOTP);
+    
+    console.log(`✅ OTP verified for ${identifier}`);
+    res.json({ success: true, message: 'Email verified successfully', verified: true });
+    
+  } catch (e) {
+    console.error('❌ Verify OTP error:', e.message);
+    res.status(500).json({ error: 'Verification failed' });
+  }
+});
+
+// Check if IP restriction is enabled
+async function isIPRestrictionEnabled() {
+  try {
+    const result = await pool.query("SELECT value FROM settings WHERE key = 'system'");
+    if (result.rows.length > 0) {
+      const settings = result.rows[0].value;
+      return settings.ip_restriction_enabled !== false; // Default to true
+    }
+    return true;
+  } catch (e) {
+    return true;
+  }
+}
+
+// ===========================================
+// REGISTER (With Email OTP Verification + IP Blocking)
+// ===========================================
 app.post('/api/auth/register', authLimiter, async (req, res) => {
   try {
     console.log('📝 Register attempt:', req.body.email);
@@ -1321,8 +1487,41 @@ app.post('/api/auth/register', authLimiter, async (req, res) => {
       return res.status(400).json({ error: 'All fields required' });
     }
     
+    // ===========================================
+    // IP RESTRICTION CHECK
+    // ===========================================
+    const clientIP = req.headers['x-forwarded-for']?.split(',')[0]?.trim() || req.ip || req.connection?.remoteAddress;
+    const ipRestrictionEnabled = await isIPRestrictionEnabled();
+    
+    console.log('🌐 IP Check:', { clientIP, ipRestrictionEnabled });
+    
+    if (ipRestrictionEnabled && clientIP) {
+      // Check if this IP already registered an account
+      const ipCheck = await pool.query(
+        'SELECT id, email FROM users WHERE registration_ip = $1',
+        [clientIP]
+      );
+      console.log('🌐 IP Lookup Result:', ipCheck.rows.length, 'accounts found for IP:', clientIP);
+      
+      if (ipCheck.rows.length > 0) {
+        console.log(`🚫 IP ${clientIP} already has account: ${ipCheck.rows[0].email}`);
+        return res.status(400).json({ error: 'An account has already been created from this network. Contact support if you need help.' });
+      }
+    }
+    
+    // ===========================================
+    // EMAIL OTP VERIFICATION CHECK
+    // ===========================================
+    const emailKey = email.toLowerCase().trim();
+    const storedOTP = otpStore.get(emailKey);
+    
+    if (!storedOTP || !storedOTP.verified) {
+      console.log(`❌ Email OTP not verified for ${emailKey}`);
+      return res.status(400).json({ error: 'Please verify your email first', requireOTP: true });
+    }
+    
     // Check if user exists
-    const exists = await pool.query('SELECT id FROM users WHERE email=$1 OR phone=$2', [email.toLowerCase().trim(), phone.trim()]);
+    const exists = await pool.query('SELECT id FROM users WHERE email=$1 OR phone=$2', [emailKey, phone.trim()]);
     if (exists.rows.length) {
       console.log('❌ User already exists');
       return res.status(400).json({ error: 'Email or phone already exists' });
@@ -1346,16 +1545,21 @@ app.post('/api/auth/register', authLimiter, async (req, res) => {
       console.log('⚠️ Could not check welcome bonus settings:', e.message);
     }
     
-    // Create user (with welcome bonus if applicable)
+    // Create user (with welcome bonus if applicable + store IP)
     const r = await pool.query(
-      'INSERT INTO users (first_name, last_name, email, phone, password_hash, balance) VALUES ($1,$2,$3,$4,$5,$6) RETURNING *',
-      [firstName.trim(), lastName.trim(), email.toLowerCase().trim(), phone.trim(), hash, welcomeBonus]
+      'INSERT INTO users (first_name, last_name, email, phone, password_hash, balance, registration_ip) VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING *',
+      [firstName.trim(), lastName.trim(), emailKey, phone.trim(), hash, welcomeBonus, clientIP]
     );
     
     const u = r.rows[0];
+    console.log('🌐 User created with IP:', u.registration_ip);
+    
     const token = jwt.sign({ userId: u.id }, JWT_SECRET, { expiresIn: '30d' });
     
     await logActivity(u.id, 'register', req);
+    
+    // Clear used OTP
+    otpStore.delete(emailKey);
     
     // If welcome bonus was applied, record the transaction
     if (welcomeBonus > 0) {
@@ -1367,7 +1571,7 @@ app.post('/api/auth/register', authLimiter, async (req, res) => {
       console.log('🎁 Welcome bonus credited:', u.email, '₦' + welcomeBonus);
     }
     
-    console.log('✅ User registered:', u.email);
+    console.log('✅ User registered:', u.email, '| IP:', clientIP);
     res.json({ 
       token, 
       user: { id: u.id, name: `${u.first_name} ${u.last_name}`, email: u.email, phone: u.phone, balance: parseFloat(u.balance), status: u.status },
@@ -2257,8 +2461,13 @@ app.post('/api/vtu/airtime', auth, transactionLimiter, checkMaintenance, checkPa
       
       console.log('📱 DancityNG Response:', JSON.stringify(apiRes.data).substring(0, 200));
       
-      // Check response
-      if (apiRes.data?.Status === 'successful' || apiRes.data?.status === 'success') {
+      // Check response - DancityNG returns various status formats
+      const status = (apiRes.data?.Status || apiRes.data?.status || '').toString().toLowerCase();
+      const isSuccess = status === 'successful' || status === 'success' || status === 'true' || status === '1';
+      const balanceDeducted = apiRes.data?.balance_before && apiRes.data?.balance_after && 
+                              parseFloat(apiRes.data.balance_before) > parseFloat(apiRes.data.balance_after);
+      
+      if (isSuccess || balanceDeducted) {
         // Debit wallet (total amount includes markup, markup is profit)
         const d = await debitWallet(req.user.id, totalAmount, 'airtime', `${net.name} ₦${baseAmount} to ${phone}`, { 
           network: net.name, phone, baseAmount, markupAmount,
@@ -2347,8 +2556,13 @@ app.post('/api/vtu/data', auth, transactionLimiter, checkMaintenance, checkPayme
       
       console.log('📶 DancityNG Response:', JSON.stringify(apiRes.data).substring(0, 200));
       
-      // Check response
-      if (apiRes.data?.Status === 'successful' || apiRes.data?.status === 'success') {
+      // Check response - DancityNG returns various status formats
+      const status = (apiRes.data?.Status || apiRes.data?.status || '').toString().toLowerCase();
+      const isSuccess = status === 'successful' || status === 'success' || status === 'true' || status === '1';
+      const balanceDeducted = apiRes.data?.balance_before && apiRes.data?.balance_after && 
+                              parseFloat(apiRes.data.balance_before) > parseFloat(apiRes.data.balance_after);
+      
+      if (isSuccess || balanceDeducted) {
         // Debit wallet (total price includes markup, markup is profit)
         const d = await debitWallet(req.user.id, totalPrice, 'data', `${net.name} ${plan.size} to ${phone}`, { 
           network: net.name, phone, plan: plan.name, basePrice, markupAmount,
@@ -2467,7 +2681,14 @@ app.post('/api/bills/electricity/pay', auth, transactionLimiter, checkMaintenanc
       
       console.log('⚡ DancityNG Response:', JSON.stringify(apiRes.data));
       
-      if (apiRes.data?.Status === 'successful' || apiRes.data?.status === 'success' || apiRes.data?.token) {
+      // Check response - DancityNG returns various status formats
+      const status = (apiRes.data?.Status || apiRes.data?.status || '').toString().toLowerCase();
+      const isSuccess = status === 'successful' || status === 'success' || status === 'true' || status === '1';
+      const hasToken = apiRes.data?.token || apiRes.data?.Token || apiRes.data?.purchased_code;
+      const balanceDeducted = apiRes.data?.balance_before && apiRes.data?.balance_after && 
+                              parseFloat(apiRes.data.balance_before) > parseFloat(apiRes.data.balance_after);
+      
+      if (isSuccess || hasToken || balanceDeducted) {
         // Debit total amount (base + markup), record markup as profit
         const d = await debitWallet(req.user.id, totalAmount, 'electricity', `${dis.name} - ${meterNumber}`, { 
           disco: dis.name, meterNumber, baseAmount, markupAmount,
@@ -2584,7 +2805,13 @@ app.post('/api/bills/cable/pay', auth, checkMaintenance, checkPayments, checkSer
       
       console.log('📺 DancityNG Response:', JSON.stringify(apiRes.data));
       
-      if (apiRes.data?.Status === 'successful' || apiRes.data?.status === 'success') {
+      // Check response - DancityNG returns various status formats
+      const status = (apiRes.data?.Status || apiRes.data?.status || '').toString().toLowerCase();
+      const isSuccess = status === 'successful' || status === 'success' || status === 'true' || status === '1';
+      const balanceDeducted = apiRes.data?.balance_before && apiRes.data?.balance_after && 
+                              parseFloat(apiRes.data.balance_before) > parseFloat(apiRes.data.balance_after);
+      
+      if (isSuccess || balanceDeducted) {
         // Debit total price (base + markup), record markup as profit
         const d = await debitWallet(req.user.id, totalPrice, 'cable', `${prov.name} ${plan.name} - ${smartcardNumber}`, { 
           provider: prov.name, plan: plan.name, smartcardNumber, basePrice, markupAmount,
@@ -5299,11 +5526,12 @@ app.get('/api/admin/settings/system', adminAuth, async (_, res) => {
       welcome_bonus_enabled: false,
       welcome_bonus_amount: 0,
       funding_bonus_enabled: false,
-      funding_bonus_percent: 0
+      funding_bonus_percent: 0,
+      ip_restriction_enabled: true
     };
     res.json({ settings: { ...defaults, ...(r.rows[0]?.value || {}) } });
   } catch (e) {
-    res.json({ settings: { maintenance_mode: false, payment_enabled: true, airtime_enabled: true, data_enabled: true, electricity_enabled: true, cable_enabled: true, kyc_enabled: true, education_enabled: true, giftcards_enabled: true, international_enabled: true, betting_enabled: true, welcome_bonus_enabled: false, welcome_bonus_amount: 0, funding_bonus_enabled: false, funding_bonus_percent: 0 } });
+    res.json({ settings: { maintenance_mode: false, payment_enabled: true, airtime_enabled: true, data_enabled: true, electricity_enabled: true, cable_enabled: true, kyc_enabled: true, education_enabled: true, giftcards_enabled: true, international_enabled: true, betting_enabled: true, welcome_bonus_enabled: false, welcome_bonus_amount: 0, funding_bonus_enabled: false, funding_bonus_percent: 0, ip_restriction_enabled: true } });
   }
 });
 
