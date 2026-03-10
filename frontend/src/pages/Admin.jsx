@@ -772,6 +772,115 @@ export default function Admin() {
                   💡 Turn OFF when testing features that require multiple accounts. Turn ON in production to prevent fraud.
                 </p>
               </div>
+
+              {/* BONUS SETTINGS */}
+              <div style={{ background: C.bgCard, border: `1px solid ${C.border}`, borderRadius: 12, padding: 20, marginBottom: 20 }}>
+                <h3 style={{ color: C.text, fontSize: 16, fontWeight: 600, marginBottom: 16 }}>🎁 Bonus Settings</h3>
+                
+                {/* Welcome Bonus */}
+                <div style={{ background: systemStatus.welcome_bonus_enabled ? 'rgba(16,185,129,0.1)' : 'rgba(107,114,128,0.1)', border: `1px solid ${systemStatus.welcome_bonus_enabled ? 'rgba(16,185,129,0.3)' : 'rgba(107,114,128,0.3)'}`, borderRadius: 12, padding: 16, marginBottom: 16 }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
+                    <div>
+                      <p style={{ color: C.text, fontWeight: 600, margin: 0 }}>🎉 Welcome Bonus</p>
+                      <p style={{ color: C.textMuted, fontSize: 12, margin: '4px 0 0' }}>Give new users a bonus when they sign up</p>
+                    </div>
+                    <div onClick={() => toggleService('welcome_bonus_enabled')} style={{ width: 50, height: 28, borderRadius: 14, background: systemStatus.welcome_bonus_enabled ? '#10b981' : '#6b7280', padding: 3, cursor: 'pointer' }}>
+                      <div style={{ width: 22, height: 22, borderRadius: 11, background: '#fff', transform: systemStatus.welcome_bonus_enabled ? 'translateX(22px)' : 'translateX(0)', transition: 'all 0.2s' }} />
+                    </div>
+                  </div>
+                  
+                  {systemStatus.welcome_bonus_enabled && (
+                    <div style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
+                      <label style={{ color: C.textMuted, fontSize: 12 }}>Amount:</label>
+                      <input 
+                        type="number" 
+                        value={systemStatus.welcome_bonus_amount || 0}
+                        onChange={e => {
+                          const newStatus = { ...systemStatus, welcome_bonus_amount: parseFloat(e.target.value) || 0 };
+                          setSystemStatus(newStatus);
+                        }}
+                        placeholder="₦100"
+                        style={{ flex: 1, padding: 10, borderRadius: 8, background: C.bg, border: `1px solid ${C.border}`, color: C.text, fontSize: 14 }}
+                      />
+                      <button 
+                        onClick={async () => {
+                          try {
+                            const r = await fetch('/api/admin/settings/system', { 
+                              method: 'PUT', 
+                              headers: { 'Content-Type': 'application/json', 'x-admin-key': adminKey }, 
+                              body: JSON.stringify({ settings: systemStatus }) 
+                            });
+                            if (r.ok) alert('✅ Welcome bonus saved!');
+                            else alert('Failed to save');
+                          } catch(e) { alert('Failed'); }
+                        }}
+                        style={{ padding: '10px 16px', borderRadius: 8, background: '#10b981', color: '#fff', border: 'none', fontWeight: 600, cursor: 'pointer' }}
+                      >
+                        Save
+                      </button>
+                    </div>
+                  )}
+                  
+                  {systemStatus.welcome_bonus_enabled && systemStatus.welcome_bonus_amount > 0 && (
+                    <p style={{ color: '#10b981', fontSize: 12, marginTop: 10, marginBottom: 0 }}>
+                      ✅ New users will receive ₦{systemStatus.welcome_bonus_amount?.toLocaleString()} on signup
+                    </p>
+                  )}
+                </div>
+
+                {/* Funding Bonus */}
+                <div style={{ background: systemStatus.funding_bonus_enabled ? 'rgba(139,92,246,0.1)' : 'rgba(107,114,128,0.1)', border: `1px solid ${systemStatus.funding_bonus_enabled ? 'rgba(139,92,246,0.3)' : 'rgba(107,114,128,0.3)'}`, borderRadius: 12, padding: 16 }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
+                    <div>
+                      <p style={{ color: C.text, fontWeight: 600, margin: 0 }}>💎 Funding Bonus</p>
+                      <p style={{ color: C.textMuted, fontSize: 12, margin: '4px 0 0' }}>Give users extra % when they fund their wallet</p>
+                    </div>
+                    <div onClick={() => toggleService('funding_bonus_enabled')} style={{ width: 50, height: 28, borderRadius: 14, background: systemStatus.funding_bonus_enabled ? '#8B5CF6' : '#6b7280', padding: 3, cursor: 'pointer' }}>
+                      <div style={{ width: 22, height: 22, borderRadius: 11, background: '#fff', transform: systemStatus.funding_bonus_enabled ? 'translateX(22px)' : 'translateX(0)', transition: 'all 0.2s' }} />
+                    </div>
+                  </div>
+                  
+                  {systemStatus.funding_bonus_enabled && (
+                    <div style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
+                      <label style={{ color: C.textMuted, fontSize: 12 }}>Percent:</label>
+                      <input 
+                        type="number" 
+                        value={systemStatus.funding_bonus_percent || 0}
+                        onChange={e => {
+                          const newStatus = { ...systemStatus, funding_bonus_percent: parseFloat(e.target.value) || 0 };
+                          setSystemStatus(newStatus);
+                        }}
+                        placeholder="5"
+                        style={{ flex: 1, padding: 10, borderRadius: 8, background: C.bg, border: `1px solid ${C.border}`, color: C.text, fontSize: 14 }}
+                      />
+                      <span style={{ color: C.textMuted }}>%</span>
+                      <button 
+                        onClick={async () => {
+                          try {
+                            const r = await fetch('/api/admin/settings/system', { 
+                              method: 'PUT', 
+                              headers: { 'Content-Type': 'application/json', 'x-admin-key': adminKey }, 
+                              body: JSON.stringify({ settings: systemStatus }) 
+                            });
+                            if (r.ok) alert('✅ Funding bonus saved!');
+                            else alert('Failed to save');
+                          } catch(e) { alert('Failed'); }
+                        }}
+                        style={{ padding: '10px 16px', borderRadius: 8, background: '#8B5CF6', color: '#fff', border: 'none', fontWeight: 600, cursor: 'pointer' }}
+                      >
+                        Save
+                      </button>
+                    </div>
+                  )}
+                  
+                  {systemStatus.funding_bonus_enabled && systemStatus.funding_bonus_percent > 0 && (
+                    <p style={{ color: '#8B5CF6', fontSize: 12, marginTop: 10, marginBottom: 0 }}>
+                      ✅ Users get +{systemStatus.funding_bonus_percent}% extra (e.g., fund ₦10,000 → get ₦{(10000 * (1 + systemStatus.funding_bonus_percent/100)).toLocaleString()})
+                    </p>
+                  )}
+                </div>
+              </div>
+
               <div style={{ background: C.bgCard, border: `1px solid ${C.border}`, borderRadius: 12, padding: 20 }}>
                 <h3 style={{ color: C.text, fontSize: 16, fontWeight: 600, marginBottom: 16 }}>💰 Pricing Configuration</h3>
                 
