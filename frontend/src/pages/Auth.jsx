@@ -1,7 +1,7 @@
 import { useState, useEffect } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
 import { C, useUser, OneTapLogo } from '../App';
-import { Mail, Lock, User, Phone, Eye, EyeOff, ArrowLeft, CheckCircle, KeyRound } from 'lucide-react';
+import { Mail, Lock, User, Phone, Eye, EyeOff, ArrowLeft, CheckCircle, KeyRound, Shield } from 'lucide-react';
 import api from '../api';
 
 // Liquid Glass Styles
@@ -107,12 +107,13 @@ export default function Auth() {
   const navigate = useNavigate();
   const location = useLocation();
   const { setUser } = useUser();
-  const [screen, setScreen] = useState('login'); // Default to login
+  const [screen, setScreen] = useState('login'); // login, signup, signup-otp, signup-complete, forgot, otp, reset
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
   const [showPwd, setShowPwd] = useState(false);
   const [form, setForm] = useState({ firstName: '', lastName: '', email: '', phone: '', password: '', otp: '', newPassword: '' });
+  const [emailVerified, setEmailVerified] = useState(false);
 
   // Inject styles once
   useEffect(() => {
@@ -151,9 +152,49 @@ export default function Auth() {
     setLoading(false);
   };
 
+  // STEP 1: Send OTP to email
+  const handleSendOTP = async () => {
+    if (!form.email) return setError('Please enter your email');
+    if (!form.email.includes('@')) return setError('Please enter a valid email');
+    setLoading(true);
+    setError('');
+    try {
+      const { data } = await api.post('/auth/send-otp', { email: form.email.trim() });
+      if (data.success) {
+        setSuccess('OTP sent to your email!');
+        setScreen('signup-otp');
+      }
+    } catch (e) {
+      setError(e.response?.data?.error || 'Failed to send OTP');
+    }
+    setLoading(false);
+  };
+
+  // STEP 2: Verify OTP
+  const handleVerifySignupOTP = async () => {
+    if (!form.otp || form.otp.length !== 6) return setError('Enter 6-digit code');
+    setLoading(true);
+    setError('');
+    try {
+      const { data } = await api.post('/auth/verify-otp', { email: form.email.trim(), otp: form.otp });
+      if (data.success || data.verified) {
+        setEmailVerified(true);
+        setSuccess('Email verified! Complete your registration.');
+        setScreen('signup-complete');
+      } else {
+        setError('Invalid code');
+      }
+    } catch (e) {
+      setError(e.response?.data?.error || 'Invalid or expired code');
+    }
+    setLoading(false);
+  };
+
+  // STEP 3: Complete signup
   const handleSignup = async () => {
-    if (!form.firstName || !form.lastName || !form.email || !form.phone || !form.password) return setError('Please fill all fields');
+    if (!form.firstName || !form.lastName || !form.phone || !form.password) return setError('Please fill all fields');
     if (form.password.length < 6) return setError('Password must be at least 6 characters');
+    if (!emailVerified) return setError('Please verify your email first');
     setLoading(true);
     setError('');
     try {
@@ -169,7 +210,27 @@ export default function Auth() {
       setUser(data.user);
       navigate('/dashboard');
     } catch (e) {
-      setError(e.response?.data?.error || e.message || 'Registration failed');
+      // If OTP not verified, go back to OTP step
+      if (e.response?.data?.requireOTP) {
+        setEmailVerified(false);
+        setScreen('signup-otp');
+        setError('Please verify your email first');
+      } else {
+        setError(e.response?.data?.error || e.message || 'Registration failed');
+      }
+    }
+    setLoading(false);
+  };
+
+  // Resend signup OTP
+  const handleResendSignupOTP = async () => {
+    setLoading(true);
+    setError('');
+    try {
+      await api.post('/auth/send-otp', { email: form.email.trim() });
+      setSuccess('New code sent!');
+    } catch (e) {
+      setError(e.response?.data?.error || 'Failed to resend code');
     }
     setLoading(false);
   };
@@ -287,7 +348,7 @@ export default function Auth() {
             <button onClick={() => setScreen('forgot')} style={{ background: 'none', border: 'none', color: C.primary, fontSize: 14, marginBottom: 24, cursor: 'pointer', display: 'block', marginLeft: 'auto' }}>Forgot Password?</button>
             <button onClick={handleLogin} disabled={loading} className="liquid-glass-btn" style={btnStyle}>{loading ? 'Signing in...' : 'Sign In'}</button>
             <p style={{ color: C.textMuted, fontSize: 14, textAlign: 'center', marginTop: 24 }}>
-              Don't have an account? <button onClick={() => setScreen('signup')} style={{ background: 'none', border: 'none', color: C.primary, fontWeight: 600, cursor: 'pointer' }}>Sign Up</button>
+              Don't have an account? <button onClick={() => { setScreen('signup'); setEmailVerified(false); setForm({ ...form, otp: '' }); }} style={{ background: 'none', border: 'none', color: C.primary, fontWeight: 600, cursor: 'pointer' }}>Sign Up</button>
             </p>
           </div>
         </div>
@@ -295,7 +356,7 @@ export default function Auth() {
     </div>
   );
 
-  // SIGNUP SCREEN
+  // SIGNUP SCREEN - STEP 1: Enter Email
   if (screen === 'signup') return (
     <div style={{ minHeight: '100vh', background: C.bg, position: 'relative', overflow: 'hidden' }}>
       <div className="liquid-orb liquid-orb-1" />
@@ -307,9 +368,121 @@ export default function Auth() {
             <div style={{ textAlign: 'center', marginBottom: 28 }}>
               <OneTapLogo size={50} />
               <h1 style={{ fontSize: 26, fontWeight: 700, color: C.text, marginTop: 12 }}>Create Account</h1>
-              <p style={{ color: C.textSec, fontSize: 14 }}>Join thousands of happy users</p>
+              <p style={{ color: C.textSec, fontSize: 14 }}>Step 1 of 2: Verify your email</p>
             </div>
+            
+            {/* Progress indicator */}
+            <div style={{ display: 'flex', gap: 8, marginBottom: 24 }}>
+              <div style={{ flex: 1, height: 4, borderRadius: 2, background: C.primary }} />
+              <div style={{ flex: 1, height: 4, borderRadius: 2, background: 'rgba(255,255,255,0.1)' }} />
+            </div>
+            
             {error && <div style={errorStyle}>{error}</div>}
+            {success && <div style={successStyle}>{success}</div>}
+            
+            <div style={{ background: 'rgba(138, 92, 246, 0.1)', border: '1px solid rgba(138, 92, 246, 0.25)', borderRadius: 14, padding: 14, marginBottom: 20 }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                <Shield size={20} color={C.primary} />
+                <p style={{ color: C.textSec, fontSize: 13, margin: 0 }}>We'll send a verification code to your email</p>
+              </div>
+            </div>
+            
+            <div style={{ marginBottom: 24, position: 'relative' }}>
+              <Mail size={18} color={C.textMuted} style={{ position: 'absolute', left: 16, top: '50%', transform: 'translateY(-50%)', zIndex: 1 }} />
+              <input type="email" placeholder="Enter your email" value={form.email} onChange={e => update('email', e.target.value)} onKeyDown={e => e.key === 'Enter' && handleSendOTP()} className="liquid-glass-input" style={{ ...inputStyle, paddingLeft: 48 }} />
+            </div>
+            
+            <button onClick={handleSendOTP} disabled={loading} className="liquid-glass-btn" style={btnStyle}>{loading ? 'Sending...' : 'Send Verification Code'}</button>
+            
+            <p style={{ color: C.textMuted, fontSize: 14, textAlign: 'center', marginTop: 24 }}>
+              Already have an account? <button onClick={() => setScreen('login')} style={{ background: 'none', border: 'none', color: C.primary, fontWeight: 600, cursor: 'pointer' }}>Sign In</button>
+            </p>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+
+  // SIGNUP OTP SCREEN - STEP 1b: Verify Email OTP
+  if (screen === 'signup-otp') return (
+    <div style={{ minHeight: '100vh', background: C.bg, position: 'relative', overflow: 'hidden' }}>
+      <div className="liquid-orb liquid-orb-1" />
+      <div className="liquid-orb liquid-orb-2" />
+      <div style={{ minHeight: '100vh', padding: 24, position: 'relative', zIndex: 1 }}>
+        <div style={{ maxWidth: 420, margin: '0 auto', paddingTop: 40 }}>
+          <button onClick={() => { setScreen('signup'); setError(''); }} style={backBtnStyle}><ArrowLeft size={20} /> Back</button>
+          <div className="liquid-glass" style={{ padding: 32, borderRadius: 24 }}>
+            <div style={{ textAlign: 'center', marginBottom: 32 }}>
+              <div style={{ width: 80, height: 80, borderRadius: 24, background: 'rgba(6, 182, 212, 0.15)', border: '1px solid rgba(6, 182, 212, 0.3)', display: 'flex', alignItems: 'center', justifyContent: 'center', margin: '0 auto 20px' }}>
+                <Mail size={36} color={C.secondary} />
+              </div>
+              <h1 style={{ fontSize: 26, fontWeight: 700, color: C.text }}>Check Your Email</h1>
+              <p style={{ color: C.textSec, marginTop: 8 }}>We sent a 6-digit code to</p>
+              <p style={{ color: C.text, fontWeight: 600 }}>{form.email}</p>
+            </div>
+            
+            {/* Progress indicator */}
+            <div style={{ display: 'flex', gap: 8, marginBottom: 24 }}>
+              <div style={{ flex: 1, height: 4, borderRadius: 2, background: C.primary }} />
+              <div style={{ flex: 1, height: 4, borderRadius: 2, background: 'rgba(255,255,255,0.1)' }} />
+            </div>
+            
+            {error && <div style={errorStyle}>{error}</div>}
+            {success && <div style={successStyle}>{success}</div>}
+            
+            <div style={{ background: 'rgba(138, 92, 246, 0.1)', border: '1px solid rgba(138, 92, 246, 0.25)', borderRadius: 14, padding: 14, marginBottom: 20 }}>
+              <p style={{ color: C.textSec, fontSize: 13, margin: 0 }}>📧 Check your inbox and spam folder. The code expires in 10 minutes.</p>
+            </div>
+            
+            <div style={{ marginBottom: 24 }}>
+              <input type="text" maxLength={6} placeholder="000000" value={form.otp} onChange={e => update('otp', e.target.value.replace(/\D/g, ''))} onKeyDown={e => e.key === 'Enter' && handleVerifySignupOTP()} className="liquid-glass-input" style={{ ...inputStyle, textAlign: 'center', fontSize: 32, letterSpacing: 12, fontWeight: 700, padding: 20 }} />
+            </div>
+            
+            <button onClick={handleVerifySignupOTP} disabled={loading} className="liquid-glass-btn" style={btnStyle}>{loading ? 'Verifying...' : 'Verify Email'}</button>
+            
+            <p style={{ color: C.textMuted, fontSize: 14, textAlign: 'center', marginTop: 20 }}>
+              Didn't receive code? <button onClick={handleResendSignupOTP} disabled={loading} style={{ background: 'none', border: 'none', color: C.primary, cursor: 'pointer', fontWeight: 600 }}>Resend</button>
+            </p>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+
+  // SIGNUP COMPLETE SCREEN - STEP 2: Fill Details
+  if (screen === 'signup-complete') return (
+    <div style={{ minHeight: '100vh', background: C.bg, position: 'relative', overflow: 'hidden' }}>
+      <div className="liquid-orb liquid-orb-1" />
+      <div className="liquid-orb liquid-orb-2" />
+      <div style={{ minHeight: '100vh', padding: 24, position: 'relative', zIndex: 1 }}>
+        <div style={{ maxWidth: 420, margin: '0 auto', paddingTop: 20 }}>
+          <button onClick={() => { setScreen('signup'); setEmailVerified(false); }} style={backBtnStyle}><ArrowLeft size={20} /> Start Over</button>
+          <div className="liquid-glass" style={{ padding: 32, borderRadius: 24 }}>
+            <div style={{ textAlign: 'center', marginBottom: 28 }}>
+              <OneTapLogo size={50} />
+              <h1 style={{ fontSize: 26, fontWeight: 700, color: C.text, marginTop: 12 }}>Almost Done!</h1>
+              <p style={{ color: C.textSec, fontSize: 14 }}>Step 2 of 2: Complete your profile</p>
+            </div>
+            
+            {/* Progress indicator */}
+            <div style={{ display: 'flex', gap: 8, marginBottom: 24 }}>
+              <div style={{ flex: 1, height: 4, borderRadius: 2, background: C.primary }} />
+              <div style={{ flex: 1, height: 4, borderRadius: 2, background: C.primary }} />
+            </div>
+            
+            {/* Verified email badge */}
+            <div style={{ background: 'rgba(16, 185, 129, 0.1)', border: '1px solid rgba(16, 185, 129, 0.3)', borderRadius: 14, padding: 14, marginBottom: 20 }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                <CheckCircle size={20} color="#10B981" />
+                <div>
+                  <p style={{ color: '#10B981', fontSize: 13, fontWeight: 600, margin: 0 }}>Email Verified</p>
+                  <p style={{ color: C.textMuted, fontSize: 12, margin: 0 }}>{form.email}</p>
+                </div>
+              </div>
+            </div>
+            
+            {error && <div style={errorStyle}>{error}</div>}
+            
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12, marginBottom: 16 }}>
               <div style={{ position: 'relative' }}>
                 <User size={18} color={C.textMuted} style={{ position: 'absolute', left: 16, top: '50%', transform: 'translateY(-50%)', zIndex: 1 }} />
@@ -320,20 +493,20 @@ export default function Auth() {
                 <input placeholder="Last Name" value={form.lastName} onChange={e => update('lastName', e.target.value)} className="liquid-glass-input" style={{ ...inputStyle, paddingLeft: 48 }} />
               </div>
             </div>
-            <div style={{ marginBottom: 16, position: 'relative' }}>
-              <Mail size={18} color={C.textMuted} style={{ position: 'absolute', left: 16, top: '50%', transform: 'translateY(-50%)', zIndex: 1 }} />
-              <input type="email" placeholder="Email" value={form.email} onChange={e => update('email', e.target.value)} className="liquid-glass-input" style={{ ...inputStyle, paddingLeft: 48 }} />
-            </div>
+            
             <div style={{ marginBottom: 16, position: 'relative' }}>
               <Phone size={18} color={C.textMuted} style={{ position: 'absolute', left: 16, top: '50%', transform: 'translateY(-50%)', zIndex: 1 }} />
               <input type="tel" placeholder="Phone (e.g. 08012345678)" value={form.phone} onChange={e => update('phone', e.target.value)} className="liquid-glass-input" style={{ ...inputStyle, paddingLeft: 48 }} />
             </div>
+            
             <div style={{ marginBottom: 24, position: 'relative' }}>
               <Lock size={18} color={C.textMuted} style={{ position: 'absolute', left: 16, top: '50%', transform: 'translateY(-50%)', zIndex: 1 }} />
               <input type={showPwd ? 'text' : 'password'} placeholder="Password (min 6 chars)" value={form.password} onChange={e => update('password', e.target.value)} className="liquid-glass-input" style={{ ...inputStyle, paddingLeft: 48 }} />
               <button type="button" onClick={() => setShowPwd(!showPwd)} style={{ position: 'absolute', right: 16, top: '50%', transform: 'translateY(-50%)', background: 'none', border: 'none', color: C.textMuted, cursor: 'pointer', zIndex: 1 }}>{showPwd ? <EyeOff size={18} /> : <Eye size={18} />}</button>
             </div>
-            <button onClick={handleSignup} disabled={loading} className="liquid-glass-btn" style={btnStyle}>{loading ? 'Creating...' : 'Create Account'}</button>
+            
+            <button onClick={handleSignup} disabled={loading} className="liquid-glass-btn" style={btnStyle}>{loading ? 'Creating Account...' : 'Create Account'}</button>
+            
             <p style={{ color: C.textMuted, fontSize: 14, textAlign: 'center', marginTop: 24 }}>
               Already have an account? <button onClick={() => setScreen('login')} style={{ background: 'none', border: 'none', color: C.primary, fontWeight: 600, cursor: 'pointer' }}>Sign In</button>
             </p>
@@ -372,7 +545,7 @@ export default function Auth() {
     </div>
   );
 
-  // OTP SCREEN
+  // OTP SCREEN (for password reset)
   if (screen === 'otp') return (
     <div style={{ minHeight: '100vh', background: C.bg, position: 'relative', overflow: 'hidden' }}>
       <div className="liquid-orb liquid-orb-1" />
