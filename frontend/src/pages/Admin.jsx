@@ -75,6 +75,12 @@ export default function Admin() {
   // Transaction category filter
   const [categoryFilter, setCategoryFilter] = useState('all');
 
+  // User filtering and pagination
+  const [userStatusFilter, setUserStatusFilter] = useState('all');
+  const [userSortBy, setUserSortBy] = useState('newest');
+  const [userPage, setUserPage] = useState(1);
+  const usersPerPage = 12;
+
   // Exchange rate state
   const [exchangeRates, setExchangeRates] = useState({
     mode: 'auto',
@@ -138,6 +144,29 @@ export default function Admin() {
     
     return matchesSearch && matchesCategory;
   });
+
+  // User filtering and sorting
+  const filteredUsers = users
+    .filter(u => {
+      const matchesSearch = 
+        u.email?.toLowerCase().includes(search.toLowerCase()) ||
+        u.phone?.toLowerCase().includes(search.toLowerCase()) ||
+        u.first_name?.toLowerCase().includes(search.toLowerCase()) ||
+        u.last_name?.toLowerCase().includes(search.toLowerCase());
+      const matchesStatus = userStatusFilter === 'all' || u.status === userStatusFilter;
+      return matchesSearch && matchesStatus;
+    })
+    .sort((a, b) => {
+      switch (userSortBy) {
+        case 'oldest': return new Date(a.created_at) - new Date(b.created_at);
+        case 'balance_high': return parseFloat(b.balance || 0) - parseFloat(a.balance || 0);
+        case 'balance_low': return parseFloat(a.balance || 0) - parseFloat(b.balance || 0);
+        case 'name': return (a.first_name || '').localeCompare(b.first_name || '');
+        default: return new Date(b.created_at) - new Date(a.created_at); // newest
+      }
+    });
+
+  const paginatedUsers = filteredUsers.slice((userPage - 1) * usersPerPage, userPage * usersPerPage);
 
   const copyToClipboard = (text) => {
     navigator.clipboard.writeText(text);
@@ -467,6 +496,11 @@ export default function Admin() {
     } 
   }, [search, tab]);
 
+  // Reset user page when filters change
+  useEffect(() => {
+    setUserPage(1);
+  }, [search, userStatusFilter, userSortBy]);
+
   // LOGIN SCREEN
   if (!loggedIn) {
     return (
@@ -576,25 +610,213 @@ export default function Admin() {
           {/* USERS */}
           {tab === 'users' && (
             <div>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 }}>
-                <h2 style={{ fontSize: 20, fontWeight: 700, color: C.text }}>Users ({users.length})</h2>
-                <input value={search} onChange={e => setSearch(e.target.value)} placeholder="Search..." style={{ padding: '10px 14px', borderRadius: 10, background: C.bgCard, border: `1px solid ${C.border}`, color: C.text, fontSize: 14, width: 200 }} />
+              {/* Header with stats */}
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16, flexWrap: 'wrap', gap: 12 }}>
+                <div>
+                  <h2 style={{ fontSize: 20, fontWeight: 700, color: C.text, margin: 0 }}>Users ({users.length})</h2>
+                  <p style={{ color: C.textMuted, fontSize: 12, margin: '4px 0 0' }}>
+                    {users.filter(u => u.status === 'active').length} active • {users.filter(u => u.status === 'blocked').length} blocked • Total: {formatNaira(users.reduce((sum, u) => sum + parseFloat(u.balance || 0), 0))}
+                  </p>
+                </div>
+                <div style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
+                  <select 
+                    value={userStatusFilter || 'all'} 
+                    onChange={e => setUserStatusFilter(e.target.value)}
+                    style={{ padding: '10px 14px', borderRadius: 10, background: C.bgCard, border: `1px solid ${C.border}`, color: C.text, fontSize: 13 }}
+                  >
+                    <option value="all">All Status</option>
+                    <option value="active">✅ Active</option>
+                    <option value="blocked">🚫 Blocked</option>
+                  </select>
+                  <select 
+                    value={userSortBy || 'newest'} 
+                    onChange={e => setUserSortBy(e.target.value)}
+                    style={{ padding: '10px 14px', borderRadius: 10, background: C.bgCard, border: `1px solid ${C.border}`, color: C.text, fontSize: 13 }}
+                  >
+                    <option value="newest">🕐 Newest</option>
+                    <option value="oldest">🕐 Oldest</option>
+                    <option value="balance_high">💰 Highest Balance</option>
+                    <option value="balance_low">💰 Lowest Balance</option>
+                    <option value="name">🔤 Name A-Z</option>
+                  </select>
+                  <input 
+                    value={search} 
+                    onChange={e => setSearch(e.target.value)} 
+                    placeholder="🔍 Search users..." 
+                    style={{ padding: '10px 14px', borderRadius: 10, background: C.bgCard, border: `1px solid ${C.border}`, color: C.text, fontSize: 14, width: 200 }} 
+                  />
+                </div>
               </div>
-              <div style={{ background: C.bgCard, border: `1px solid ${C.border}`, borderRadius: 12 }}>
-                {users.length > 0 ? users.map(u => (
-                  <div key={u.id} style={{ padding: 14, borderBottom: `1px solid ${C.borderLight}`, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                    <div>
-                      <p style={{ color: C.text, fontWeight: 600, fontSize: 14 }}>{u.first_name} {u.last_name}</p>
-                      <p style={{ color: C.textMuted, fontSize: 12 }}>{u.email} • {u.phone}</p>
+
+              {/* Pagination info */}
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
+                <span style={{ color: C.textMuted, fontSize: 12 }}>
+                  Showing {Math.min((userPage - 1) * usersPerPage + 1, filteredUsers.length)}-{Math.min(userPage * usersPerPage, filteredUsers.length)} of {filteredUsers.length} users
+                </span>
+                <div style={{ display: 'flex', gap: 6 }}>
+                  <button 
+                    onClick={() => setUserPage(Math.max(1, userPage - 1))}
+                    disabled={userPage === 1}
+                    style={{ padding: '6px 12px', borderRadius: 6, background: userPage === 1 ? C.border : C.bgGlass, border: 'none', color: userPage === 1 ? C.textMuted : C.text, cursor: userPage === 1 ? 'not-allowed' : 'pointer', fontSize: 12 }}
+                  >
+                    ← Prev
+                  </button>
+                  <span style={{ padding: '6px 12px', color: C.text, fontSize: 12 }}>Page {userPage} of {Math.ceil(filteredUsers.length / usersPerPage) || 1}</span>
+                  <button 
+                    onClick={() => setUserPage(Math.min(Math.ceil(filteredUsers.length / usersPerPage), userPage + 1))}
+                    disabled={userPage >= Math.ceil(filteredUsers.length / usersPerPage)}
+                    style={{ padding: '6px 12px', borderRadius: 6, background: userPage >= Math.ceil(filteredUsers.length / usersPerPage) ? C.border : C.bgGlass, border: 'none', color: userPage >= Math.ceil(filteredUsers.length / usersPerPage) ? C.textMuted : C.text, cursor: userPage >= Math.ceil(filteredUsers.length / usersPerPage) ? 'not-allowed' : 'pointer', fontSize: 12 }}
+                  >
+                    Next →
+                  </button>
+                </div>
+              </div>
+
+              {/* Users grid */}
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(320px, 1fr))', gap: 12 }}>
+                {paginatedUsers.length > 0 ? paginatedUsers.map(u => (
+                  <div key={u.id} style={{ 
+                    background: C.bgCard, 
+                    border: `1px solid ${u.status === 'blocked' ? 'rgba(239,68,68,0.3)' : C.border}`, 
+                    borderRadius: 12, 
+                    padding: 16,
+                    transition: 'all 0.2s',
+                    cursor: 'pointer'
+                  }} onClick={() => getUser(u.id)}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 12 }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+                        <div style={{ 
+                          width: 44, 
+                          height: 44, 
+                          borderRadius: 12, 
+                          background: u.status === 'active' ? 'rgba(139,92,246,0.2)' : 'rgba(239,68,68,0.2)', 
+                          display: 'flex', 
+                          alignItems: 'center', 
+                          justifyContent: 'center',
+                          fontSize: 18,
+                          fontWeight: 700,
+                          color: u.status === 'active' ? C.primary : '#ef4444'
+                        }}>
+                          {u.first_name?.charAt(0)?.toUpperCase()}{u.last_name?.charAt(0)?.toUpperCase()}
+                        </div>
+                        <div>
+                          <p style={{ color: C.text, fontWeight: 600, fontSize: 14, margin: 0 }}>{u.first_name} {u.last_name}</p>
+                          <p style={{ color: C.textMuted, fontSize: 11, margin: '2px 0 0' }}>ID: #{u.id}</p>
+                        </div>
+                      </div>
+                      <span style={{ 
+                        padding: '4px 10px', 
+                        borderRadius: 20, 
+                        fontSize: 10, 
+                        fontWeight: 600, 
+                        background: u.status === 'active' ? 'rgba(16,185,129,0.1)' : 'rgba(239,68,68,0.1)', 
+                        color: u.status === 'active' ? '#10b981' : '#ef4444' 
+                      }}>
+                        {u.status === 'active' ? '✓ Active' : '✕ Blocked'}
+                      </span>
                     </div>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                      <span style={{ color: C.success, fontWeight: 700 }}>{formatNaira(u.balance)}</span>
-                      <span style={{ padding: '4px 10px', borderRadius: 20, fontSize: 11, fontWeight: 600, background: u.status === 'active' ? 'rgba(16,185,129,0.1)' : 'rgba(239,68,68,0.1)', color: u.status === 'active' ? '#10b981' : '#ef4444' }}>{u.status}</span>
-                      <button onClick={() => getUser(u.id)} style={{ padding: '6px 12px', borderRadius: 6, background: C.primary, border: 'none', color: '#fff', cursor: 'pointer', fontSize: 12 }}>View</button>
+                    
+                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8, marginBottom: 12 }}>
+                      <div style={{ background: C.bg, borderRadius: 8, padding: 10 }}>
+                        <p style={{ color: C.textMuted, fontSize: 10, margin: '0 0 2px' }}>Balance</p>
+                        <p style={{ color: parseFloat(u.balance) > 0 ? C.success : C.textMuted, fontSize: 15, fontWeight: 700, margin: 0 }}>{formatNaira(u.balance)}</p>
+                      </div>
+                      <div style={{ background: C.bg, borderRadius: 8, padding: 10 }}>
+                        <p style={{ color: C.textMuted, fontSize: 10, margin: '0 0 2px' }}>Joined</p>
+                        <p style={{ color: C.text, fontSize: 12, fontWeight: 500, margin: 0 }}>{u.created_at ? new Date(u.created_at).toLocaleDateString() : 'N/A'}</p>
+                      </div>
+                    </div>
+                    
+                    <div style={{ borderTop: `1px solid ${C.borderLight}`, paddingTop: 10 }}>
+                      <p style={{ color: C.textMuted, fontSize: 11, margin: '0 0 4px', display: 'flex', alignItems: 'center', gap: 6 }}>
+                        <span>📧</span> {u.email}
+                      </p>
+                      <p style={{ color: C.textMuted, fontSize: 11, margin: 0, display: 'flex', alignItems: 'center', gap: 6 }}>
+                        <span>📱</span> {u.phone}
+                      </p>
+                    </div>
+                    
+                    <div style={{ display: 'flex', gap: 8, marginTop: 12 }}>
+                      <button 
+                        onClick={async (e) => { e.stopPropagation(); await getUser(u.id); setCreditAction('credit'); setShowCreditModal(true); }} 
+                        style={{ flex: 1, padding: '8px', borderRadius: 8, background: 'rgba(16,185,129,0.1)', border: 'none', color: '#10b981', fontSize: 11, fontWeight: 600, cursor: 'pointer' }}
+                      >
+                        💰 Credit
+                      </button>
+                      <button 
+                        onClick={(e) => { e.stopPropagation(); toggleStatus(u.id, u.status === 'active' ? 'blocked' : 'active'); }} 
+                        style={{ flex: 1, padding: '8px', borderRadius: 8, background: u.status === 'active' ? 'rgba(239,68,68,0.1)' : 'rgba(16,185,129,0.1)', border: 'none', color: u.status === 'active' ? '#ef4444' : '#10b981', fontSize: 11, fontWeight: 600, cursor: 'pointer' }}
+                      >
+                        {u.status === 'active' ? '🚫 Block' : '✅ Unblock'}
+                      </button>
+                      <button 
+                        onClick={(e) => { e.stopPropagation(); getUser(u.id); }} 
+                        style={{ flex: 1, padding: '8px', borderRadius: 8, background: C.primary, border: 'none', color: '#fff', fontSize: 11, fontWeight: 600, cursor: 'pointer' }}
+                      >
+                        👁️ View
+                      </button>
                     </div>
                   </div>
-                )) : <p style={{ padding: 30, textAlign: 'center', color: C.textMuted }}>No users</p>}
+                )) : <p style={{ padding: 30, textAlign: 'center', color: C.textMuted, gridColumn: '1 / -1' }}>No users found</p>}
               </div>
+
+              {/* Bottom pagination */}
+              {filteredUsers.length > usersPerPage && (
+                <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', marginTop: 20, gap: 6 }}>
+                  <button 
+                    onClick={() => setUserPage(1)}
+                    disabled={userPage === 1}
+                    style={{ padding: '8px 14px', borderRadius: 8, background: userPage === 1 ? C.border : C.bgGlass, border: 'none', color: userPage === 1 ? C.textMuted : C.text, cursor: userPage === 1 ? 'not-allowed' : 'pointer', fontSize: 12 }}
+                  >
+                    First
+                  </button>
+                  <button 
+                    onClick={() => setUserPage(Math.max(1, userPage - 1))}
+                    disabled={userPage === 1}
+                    style={{ padding: '8px 14px', borderRadius: 8, background: userPage === 1 ? C.border : C.bgGlass, border: 'none', color: userPage === 1 ? C.textMuted : C.text, cursor: userPage === 1 ? 'not-allowed' : 'pointer', fontSize: 12 }}
+                  >
+                    ← Prev
+                  </button>
+                  
+                  {[...Array(Math.min(5, Math.ceil(filteredUsers.length / usersPerPage)))].map((_, i) => {
+                    const pageNum = userPage <= 3 ? i + 1 : userPage - 2 + i;
+                    if (pageNum > Math.ceil(filteredUsers.length / usersPerPage)) return null;
+                    return (
+                      <button 
+                        key={pageNum}
+                        onClick={() => setUserPage(pageNum)}
+                        style={{ 
+                          padding: '8px 14px', 
+                          borderRadius: 8, 
+                          background: userPage === pageNum ? C.primary : C.bgGlass, 
+                          border: 'none', 
+                          color: userPage === pageNum ? '#fff' : C.text, 
+                          cursor: 'pointer', 
+                          fontSize: 12,
+                          fontWeight: userPage === pageNum ? 600 : 400
+                        }}
+                      >
+                        {pageNum}
+                      </button>
+                    );
+                  })}
+                  
+                  <button 
+                    onClick={() => setUserPage(Math.min(Math.ceil(filteredUsers.length / usersPerPage), userPage + 1))}
+                    disabled={userPage >= Math.ceil(filteredUsers.length / usersPerPage)}
+                    style={{ padding: '8px 14px', borderRadius: 8, background: userPage >= Math.ceil(filteredUsers.length / usersPerPage) ? C.border : C.bgGlass, border: 'none', color: userPage >= Math.ceil(filteredUsers.length / usersPerPage) ? C.textMuted : C.text, cursor: userPage >= Math.ceil(filteredUsers.length / usersPerPage) ? 'not-allowed' : 'pointer', fontSize: 12 }}
+                  >
+                    Next →
+                  </button>
+                  <button 
+                    onClick={() => setUserPage(Math.ceil(filteredUsers.length / usersPerPage))}
+                    disabled={userPage >= Math.ceil(filteredUsers.length / usersPerPage)}
+                    style={{ padding: '8px 14px', borderRadius: 8, background: userPage >= Math.ceil(filteredUsers.length / usersPerPage) ? C.border : C.bgGlass, border: 'none', color: userPage >= Math.ceil(filteredUsers.length / usersPerPage) ? C.textMuted : C.text, cursor: userPage >= Math.ceil(filteredUsers.length / usersPerPage) ? 'not-allowed' : 'pointer', fontSize: 12 }}
+                  >
+                    Last
+                  </button>
+                </div>
+              )}
             </div>
           )}
 
