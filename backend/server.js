@@ -226,7 +226,8 @@ async function initDB() {
       await c.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS reset_otp VARCHAR(10)`);
       await c.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS reset_expires TIMESTAMP`);
       await c.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS registration_ip VARCHAR(50)`);
-      console.log('✅ Database columns verified (including registration_ip)');
+      await c.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS device_fingerprint VARCHAR(50)`);
+      console.log('✅ Database columns verified (including registration_ip, device_fingerprint)');
     } catch (e) {
       console.log('⚠️ Column migration error:', e.message);
     }
@@ -652,11 +653,12 @@ const getSystemStatus = async () => {
       welcome_bonus_amount: 0,
       funding_bonus_enabled: false,
       funding_bonus_percent: 0,
-      ip_restriction_enabled: true
+      ip_restriction_enabled: true,
+      fingerprint_restriction_enabled: true
     };
     return { ...defaults, ...(r.rows[0]?.value || {}) };
   } catch (e) {
-    return { maintenance_mode: false, payment_enabled: true, education_enabled: true, giftcards_enabled: true, betting_enabled: true, welcome_bonus_enabled: false, welcome_bonus_amount: 0, funding_bonus_enabled: false, funding_bonus_percent: 0, ip_restriction_enabled: true };
+    return { maintenance_mode: false, payment_enabled: true, education_enabled: true, giftcards_enabled: true, betting_enabled: true, welcome_bonus_enabled: false, welcome_bonus_amount: 0, funding_bonus_enabled: false, funding_bonus_percent: 0, ip_restriction_enabled: true, fingerprint_restriction_enabled: true };
   }
 };
 
@@ -1475,23 +1477,26 @@ async function isIPRestrictionEnabled() {
 }
 
 // ===========================================
-// REGISTER (With Email OTP Verification + IP Blocking)
+// REGISTER (With Email OTP Verification + IP Blocking + Device Fingerprinting)
 // ===========================================
 app.post('/api/auth/register', authLimiter, async (req, res) => {
   try {
     console.log('📝 Register attempt:', req.body.email);
-    const { firstName, lastName, email, phone, password } = req.body;
+    const { firstName, lastName, email, phone, password, deviceFingerprint } = req.body;
     
     if (!firstName || !lastName || !email || !phone || !password) {
       console.log('❌ Missing fields');
       return res.status(400).json({ error: 'All fields required' });
     }
     
+    // Get system settings for restrictions
+    const settings = await getSystemSettings();
+    
     // ===========================================
     // IP RESTRICTION CHECK
     // ===========================================
     const clientIP = req.headers['x-forwarded-for']?.split(',')[0]?.trim() || req.ip || req.connection?.remoteAddress;
-    const ipRestrictionEnabled = await isIPRestrictionEnabled();
+    const ipRestrictionEnabled = settings.ip_restriction_enabled !== false;
     
     console.log('🌐 IP Check:', { clientIP, ipRestrictionEnabled });
     
@@ -1506,6 +1511,27 @@ app.post('/api/auth/register', authLimiter, async (req, res) => {
       if (ipCheck.rows.length > 0) {
         console.log(`🚫 IP ${clientIP} already has account: ${ipCheck.rows[0].email}`);
         return res.status(400).json({ error: 'An account has already been created from this network. Contact support if you need help.' });
+      }
+    }
+    
+    // ===========================================
+    // DEVICE FINGERPRINT RESTRICTION CHECK
+    // ===========================================
+    const fingerprintRestrictionEnabled = settings.fingerprint_restriction_enabled !== false;
+    
+    console.log('📱 Fingerprint Check:', { deviceFingerprint, fingerprintRestrictionEnabled });
+    
+    if (fingerprintRestrictionEnabled && deviceFingerprint) {
+      // Check if this device fingerprint already registered an account
+      const fpCheck = await pool.query(
+        'SELECT id, email FROM users WHERE device_fingerprint = $1',
+        [deviceFingerprint]
+      );
+      console.log('📱 Fingerprint Lookup Result:', fpCheck.rows.length, 'accounts found for fingerprint:', deviceFingerprint);
+      
+      if (fpCheck.rows.length > 0) {
+        console.log(`🚫 Device ${deviceFingerprint} already has account: ${fpCheck.rows[0].email}`);
+        return res.status(400).json({ error: 'An account has already been created from this device. Contact support if you need help.' });
       }
     }
     
@@ -1545,14 +1571,14 @@ app.post('/api/auth/register', authLimiter, async (req, res) => {
       console.log('⚠️ Could not check welcome bonus settings:', e.message);
     }
     
-    // Create user (with welcome bonus if applicable + store IP)
+    // Create user (with welcome bonus if applicable + store IP + fingerprint)
     const r = await pool.query(
-      'INSERT INTO users (first_name, last_name, email, phone, password_hash, balance, registration_ip) VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING *',
-      [firstName.trim(), lastName.trim(), emailKey, phone.trim(), hash, welcomeBonus, clientIP]
+      'INSERT INTO users (first_name, last_name, email, phone, password_hash, balance, registration_ip, device_fingerprint) VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING *',
+      [firstName.trim(), lastName.trim(), emailKey, phone.trim(), hash, welcomeBonus, clientIP, deviceFingerprint || null]
     );
     
     const u = r.rows[0];
-    console.log('🌐 User created with IP:', u.registration_ip);
+    console.log('🌐 User created with IP:', u.registration_ip, '| Fingerprint:', u.device_fingerprint);
     
     const token = jwt.sign({ userId: u.id }, JWT_SECRET, { expiresIn: '30d' });
     
@@ -5533,11 +5559,12 @@ app.get('/api/admin/settings/system', adminAuth, async (_, res) => {
       welcome_bonus_amount: 0,
       funding_bonus_enabled: false,
       funding_bonus_percent: 0,
-      ip_restriction_enabled: true
+      ip_restriction_enabled: true,
+      fingerprint_restriction_enabled: true
     };
     res.json({ settings: { ...defaults, ...(r.rows[0]?.value || {}) } });
   } catch (e) {
-    res.json({ settings: { maintenance_mode: false, payment_enabled: true, airtime_enabled: true, data_enabled: true, electricity_enabled: true, cable_enabled: true, kyc_enabled: true, education_enabled: true, giftcards_enabled: true, international_enabled: true, betting_enabled: true, welcome_bonus_enabled: false, welcome_bonus_amount: 0, funding_bonus_enabled: false, funding_bonus_percent: 0, ip_restriction_enabled: true } });
+    res.json({ settings: { maintenance_mode: false, payment_enabled: true, airtime_enabled: true, data_enabled: true, electricity_enabled: true, cable_enabled: true, kyc_enabled: true, education_enabled: true, giftcards_enabled: true, international_enabled: true, betting_enabled: true, welcome_bonus_enabled: false, welcome_bonus_amount: 0, funding_bonus_enabled: false, funding_bonus_percent: 0, ip_restriction_enabled: true, fingerprint_restriction_enabled: true } });
   }
 });
 
