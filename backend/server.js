@@ -1490,7 +1490,7 @@ app.post('/api/auth/register', authLimiter, async (req, res) => {
     }
     
     // Get system settings for restrictions
-    const settings = await getSystemSettings();
+    const settings = await getSystemStatus();
     
     // ===========================================
     // IP RESTRICTION CHECK
