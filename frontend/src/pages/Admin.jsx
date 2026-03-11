@@ -75,11 +75,9 @@ export default function Admin() {
   // Transaction category filter
   const [categoryFilter, setCategoryFilter] = useState('all');
 
-  // User filtering and pagination
+  // User filtering
   const [userStatusFilter, setUserStatusFilter] = useState('all');
   const [userSortBy, setUserSortBy] = useState('newest');
-  const [userPage, setUserPage] = useState(1);
-  const usersPerPage = 12;
 
   // Exchange rate state
   const [exchangeRates, setExchangeRates] = useState({
@@ -165,8 +163,6 @@ export default function Admin() {
         default: return new Date(b.created_at) - new Date(a.created_at); // newest
       }
     });
-
-  const paginatedUsers = filteredUsers.slice((userPage - 1) * usersPerPage, userPage * usersPerPage);
 
   const copyToClipboard = (text) => {
     navigator.clipboard.writeText(text);
@@ -496,11 +492,6 @@ export default function Admin() {
     } 
   }, [search, tab]);
 
-  // Reset user page when filters change
-  useEffect(() => {
-    setUserPage(1);
-  }, [search, userStatusFilter, userSortBy]);
-
   // LOGIN SCREEN
   if (!loggedIn) {
     return (
@@ -648,33 +639,9 @@ export default function Admin() {
                 </div>
               </div>
 
-              {/* Pagination info */}
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
-                <span style={{ color: C.textMuted, fontSize: 12 }}>
-                  Showing {Math.min((userPage - 1) * usersPerPage + 1, filteredUsers.length)}-{Math.min(userPage * usersPerPage, filteredUsers.length)} of {filteredUsers.length} users
-                </span>
-                <div style={{ display: 'flex', gap: 6 }}>
-                  <button 
-                    onClick={() => setUserPage(Math.max(1, userPage - 1))}
-                    disabled={userPage === 1}
-                    style={{ padding: '6px 12px', borderRadius: 6, background: userPage === 1 ? C.border : C.bgGlass, border: 'none', color: userPage === 1 ? C.textMuted : C.text, cursor: userPage === 1 ? 'not-allowed' : 'pointer', fontSize: 12 }}
-                  >
-                    ← Prev
-                  </button>
-                  <span style={{ padding: '6px 12px', color: C.text, fontSize: 12 }}>Page {userPage} of {Math.ceil(filteredUsers.length / usersPerPage) || 1}</span>
-                  <button 
-                    onClick={() => setUserPage(Math.min(Math.ceil(filteredUsers.length / usersPerPage), userPage + 1))}
-                    disabled={userPage >= Math.ceil(filteredUsers.length / usersPerPage)}
-                    style={{ padding: '6px 12px', borderRadius: 6, background: userPage >= Math.ceil(filteredUsers.length / usersPerPage) ? C.border : C.bgGlass, border: 'none', color: userPage >= Math.ceil(filteredUsers.length / usersPerPage) ? C.textMuted : C.text, cursor: userPage >= Math.ceil(filteredUsers.length / usersPerPage) ? 'not-allowed' : 'pointer', fontSize: 12 }}
-                  >
-                    Next →
-                  </button>
-                </div>
-              </div>
-
-              {/* Users grid */}
+              {/* Users grid - show all */}
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(320px, 1fr))', gap: 12 }}>
-                {paginatedUsers.length > 0 ? paginatedUsers.map(u => (
+                {filteredUsers.length > 0 ? filteredUsers.map(u => (
                   <div key={u.id} style={{ 
                     background: C.bgCard, 
                     border: `1px solid ${u.status === 'blocked' ? 'rgba(239,68,68,0.3)' : C.border}`, 
@@ -759,64 +726,6 @@ export default function Admin() {
                   </div>
                 )) : <p style={{ padding: 30, textAlign: 'center', color: C.textMuted, gridColumn: '1 / -1' }}>No users found</p>}
               </div>
-
-              {/* Bottom pagination */}
-              {filteredUsers.length > usersPerPage && (
-                <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', marginTop: 20, gap: 6 }}>
-                  <button 
-                    onClick={() => setUserPage(1)}
-                    disabled={userPage === 1}
-                    style={{ padding: '8px 14px', borderRadius: 8, background: userPage === 1 ? C.border : C.bgGlass, border: 'none', color: userPage === 1 ? C.textMuted : C.text, cursor: userPage === 1 ? 'not-allowed' : 'pointer', fontSize: 12 }}
-                  >
-                    First
-                  </button>
-                  <button 
-                    onClick={() => setUserPage(Math.max(1, userPage - 1))}
-                    disabled={userPage === 1}
-                    style={{ padding: '8px 14px', borderRadius: 8, background: userPage === 1 ? C.border : C.bgGlass, border: 'none', color: userPage === 1 ? C.textMuted : C.text, cursor: userPage === 1 ? 'not-allowed' : 'pointer', fontSize: 12 }}
-                  >
-                    ← Prev
-                  </button>
-                  
-                  {[...Array(Math.min(5, Math.ceil(filteredUsers.length / usersPerPage)))].map((_, i) => {
-                    const pageNum = userPage <= 3 ? i + 1 : userPage - 2 + i;
-                    if (pageNum > Math.ceil(filteredUsers.length / usersPerPage)) return null;
-                    return (
-                      <button 
-                        key={pageNum}
-                        onClick={() => setUserPage(pageNum)}
-                        style={{ 
-                          padding: '8px 14px', 
-                          borderRadius: 8, 
-                          background: userPage === pageNum ? C.primary : C.bgGlass, 
-                          border: 'none', 
-                          color: userPage === pageNum ? '#fff' : C.text, 
-                          cursor: 'pointer', 
-                          fontSize: 12,
-                          fontWeight: userPage === pageNum ? 600 : 400
-                        }}
-                      >
-                        {pageNum}
-                      </button>
-                    );
-                  })}
-                  
-                  <button 
-                    onClick={() => setUserPage(Math.min(Math.ceil(filteredUsers.length / usersPerPage), userPage + 1))}
-                    disabled={userPage >= Math.ceil(filteredUsers.length / usersPerPage)}
-                    style={{ padding: '8px 14px', borderRadius: 8, background: userPage >= Math.ceil(filteredUsers.length / usersPerPage) ? C.border : C.bgGlass, border: 'none', color: userPage >= Math.ceil(filteredUsers.length / usersPerPage) ? C.textMuted : C.text, cursor: userPage >= Math.ceil(filteredUsers.length / usersPerPage) ? 'not-allowed' : 'pointer', fontSize: 12 }}
-                  >
-                    Next →
-                  </button>
-                  <button 
-                    onClick={() => setUserPage(Math.ceil(filteredUsers.length / usersPerPage))}
-                    disabled={userPage >= Math.ceil(filteredUsers.length / usersPerPage)}
-                    style={{ padding: '8px 14px', borderRadius: 8, background: userPage >= Math.ceil(filteredUsers.length / usersPerPage) ? C.border : C.bgGlass, border: 'none', color: userPage >= Math.ceil(filteredUsers.length / usersPerPage) ? C.textMuted : C.text, cursor: userPage >= Math.ceil(filteredUsers.length / usersPerPage) ? 'not-allowed' : 'pointer', fontSize: 12 }}
-                  >
-                    Last
-                  </button>
-                </div>
-              )}
             </div>
           )}
 
