@@ -5293,9 +5293,15 @@ app.get('/api/admin/users', adminAuth, async (req, res) => {
       q += ' WHERE email ILIKE $1 OR phone ILIKE $1 OR first_name ILIKE $1 OR last_name ILIKE $1';
       p.push(`%${search}%`);
     }
-    q += ' ORDER BY created_at DESC LIMIT 100';
+    q += ' ORDER BY created_at DESC LIMIT 500';
     const r = await pool.query(q, p);
-    res.json({ users: r.rows });
+    
+    // Also get total count
+    const countQ = search 
+      ? await pool.query('SELECT COUNT(*) FROM users WHERE email ILIKE $1 OR phone ILIKE $1 OR first_name ILIKE $1 OR last_name ILIKE $1', [`%${search}%`])
+      : await pool.query('SELECT COUNT(*) FROM users');
+    
+    res.json({ users: r.rows, total: parseInt(countQ.rows[0].count) });
   } catch (e) {
     res.json({ users: [] });
   }
@@ -5441,7 +5447,7 @@ app.delete('/api/admin/users/:id', adminAuth, async (req, res) => {
 
 app.get('/api/admin/transactions', adminAuth, async (_, res) => {
   try {
-    const r = await pool.query('SELECT t.*, u.email, u.first_name, u.last_name FROM transactions t LEFT JOIN users u ON t.user_id=u.id ORDER BY t.created_at DESC LIMIT 100');
+    const r = await pool.query('SELECT t.*, u.email, u.first_name, u.last_name FROM transactions t LEFT JOIN users u ON t.user_id=u.id ORDER BY t.created_at DESC LIMIT 500');
     res.json({ transactions: r.rows });
   } catch (e) {
     res.json({ transactions: [] });
@@ -5450,7 +5456,7 @@ app.get('/api/admin/transactions', adminAuth, async (_, res) => {
 
 app.get('/api/admin/logs', adminAuth, async (_, res) => {
   try {
-    const r = await pool.query('SELECT l.*, u.email, u.first_name, u.last_name FROM activity_logs l LEFT JOIN users u ON l.user_id=u.id ORDER BY l.created_at DESC LIMIT 100');
+    const r = await pool.query('SELECT l.*, u.email, u.first_name, u.last_name FROM activity_logs l LEFT JOIN users u ON l.user_id=u.id ORDER BY l.created_at DESC LIMIT 500');
     res.json({ logs: r.rows });
   } catch (e) {
     res.json({ logs: [] });
