@@ -4,6 +4,88 @@ import { C, useUser, OneTapLogo } from '../App';
 import { Mail, Lock, User, Phone, Eye, EyeOff, ArrowLeft, CheckCircle, KeyRound, Shield } from 'lucide-react';
 import api from '../api';
 
+// Simple device fingerprinting function
+const getDeviceFingerprint = async () => {
+  const components = [];
+  
+  // Screen info
+  components.push(window.screen.width + 'x' + window.screen.height);
+  components.push(window.screen.colorDepth);
+  components.push(window.devicePixelRatio || 1);
+  
+  // Timezone
+  components.push(Intl.DateTimeFormat().resolvedOptions().timeZone);
+  components.push(new Date().getTimezoneOffset());
+  
+  // Language
+  components.push(navigator.language);
+  components.push(navigator.languages?.join(',') || '');
+  
+  // Platform
+  components.push(navigator.platform);
+  components.push(navigator.hardwareConcurrency || 0);
+  components.push(navigator.maxTouchPoints || 0);
+  
+  // Browser info
+  components.push(navigator.userAgent);
+  
+  // Canvas fingerprint
+  try {
+    const canvas = document.createElement('canvas');
+    const ctx = canvas.getContext('2d');
+    canvas.width = 200;
+    canvas.height = 50;
+    ctx.textBaseline = 'top';
+    ctx.font = '14px Arial';
+    ctx.fillStyle = '#f60';
+    ctx.fillRect(0, 0, 100, 50);
+    ctx.fillStyle = '#069';
+    ctx.fillText('OneTap FP', 2, 15);
+    ctx.fillStyle = 'rgba(102, 204, 0, 0.7)';
+    ctx.fillText('OneTap FP', 4, 17);
+    components.push(canvas.toDataURL().slice(-50));
+  } catch (e) {
+    components.push('canvas-error');
+  }
+  
+  // WebGL info
+  try {
+    const canvas = document.createElement('canvas');
+    const gl = canvas.getContext('webgl') || canvas.getContext('experimental-webgl');
+    if (gl) {
+      const debugInfo = gl.getExtension('WEBGL_debug_renderer_info');
+      if (debugInfo) {
+        components.push(gl.getParameter(debugInfo.UNMASKED_VENDOR_WEBGL));
+        components.push(gl.getParameter(debugInfo.UNMASKED_RENDERER_WEBGL));
+      }
+    }
+  } catch (e) {
+    components.push('webgl-error');
+  }
+  
+  // Audio fingerprint (simplified)
+  try {
+    const audioContext = new (window.AudioContext || window.webkitAudioContext)();
+    components.push(audioContext.sampleRate);
+    audioContext.close();
+  } catch (e) {
+    components.push('audio-error');
+  }
+  
+  // Create hash from all components
+  const str = components.join('|||');
+  let hash = 0;
+  for (let i = 0; i < str.length; i++) {
+    const char = str.charCodeAt(i);
+    hash = ((hash << 5) - hash) + char;
+    hash = hash & hash;
+  }
+  
+  // Convert to hex string
+  const fingerprint = Math.abs(hash).toString(16).padStart(16, '0');
+  return fingerprint;
+};
+
 // Liquid Glass Styles
 const liquidGlassStyles = `
   @keyframes shimmer {
@@ -114,6 +196,15 @@ export default function Auth() {
   const [showPwd, setShowPwd] = useState(false);
   const [form, setForm] = useState({ firstName: '', lastName: '', email: '', phone: '', password: '', otp: '', newPassword: '' });
   const [emailVerified, setEmailVerified] = useState(false);
+  const [deviceFingerprint, setDeviceFingerprint] = useState('');
+
+  // Generate device fingerprint on mount
+  useEffect(() => {
+    getDeviceFingerprint().then(fp => {
+      setDeviceFingerprint(fp);
+      console.log('📱 Device fingerprint:', fp);
+    });
+  }, []);
 
   // Inject styles once
   useEffect(() => {
@@ -203,7 +294,8 @@ export default function Auth() {
         lastName: form.lastName.trim(), 
         email: form.email.trim(), 
         phone: form.phone.trim(), 
-        password: form.password 
+        password: form.password,
+        deviceFingerprint: deviceFingerprint
       });
       localStorage.setItem('token', data.token);
       localStorage.setItem('user', JSON.stringify(data.user));

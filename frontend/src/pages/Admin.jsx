@@ -45,7 +45,8 @@ export default function Admin() {
     welcome_bonus_amount: 0,
     funding_bonus_enabled: false,
     funding_bonus_percent: 0,
-    ip_restriction_enabled: true
+    ip_restriction_enabled: true,
+    fingerprint_restriction_enabled: true
   });
   const [search, setSearch] = useState('');
   const [selUser, setSelUser] = useState(null);
@@ -747,12 +748,12 @@ export default function Admin() {
               </div>
               {filteredTxs.length > 0 && (
                 <div style={{ marginBottom: 10, display: 'flex', alignItems: 'center', gap: 10 }}>
-                  <input type="checkbox" checked={selectedTxs.length === filteredTxs.slice(0, 100).length} onChange={(e) => setSelectedTxs(e.target.checked ? filteredTxs.slice(0, 100).map(t => t.id) : [])} style={{ width: 18, height: 18, cursor: 'pointer' }} />
+                  <input type="checkbox" checked={selectedTxs.length === filteredTxs.length && filteredTxs.length > 0} onChange={(e) => setSelectedTxs(e.target.checked ? filteredTxs.map(t => t.id) : [])} style={{ width: 18, height: 18, cursor: 'pointer' }} />
                   <span style={{ color: C.textSec, fontSize: 13 }}>Select All</span>
                 </div>
               )}
               <div style={{ background: C.bgCard, border: `1px solid ${C.border}`, borderRadius: 12 }}>
-                {filteredTxs.length > 0 ? filteredTxs.slice(0, 100).map(t => (
+                {filteredTxs.length > 0 ? filteredTxs.map(t => (
                   <div key={t.id} style={{ padding: 12, borderBottom: `1px solid ${C.borderLight}`, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                     <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
                       <input type="checkbox" checked={selectedTxs.includes(t.id)} onChange={(e) => setSelectedTxs(e.target.checked ? [...selectedTxs, t.id] : selectedTxs.filter(id => id !== t.id))} style={{ width: 16, height: 16, cursor: 'pointer' }} />
@@ -785,7 +786,7 @@ export default function Admin() {
                 {logs.length > 0 && <button onClick={async () => { if (!confirm('Delete ALL logs?')) return; await fetch('/api/admin/logs', { method: 'DELETE', headers: { 'x-admin-key': adminKey } }); fetchData(); }} style={{ padding: '8px 14px', borderRadius: 8, background: 'rgba(239,68,68,0.1)', border: 'none', color: '#ef4444', cursor: 'pointer', fontSize: 12 }}>🗑️ Clear All</button>}
               </div>
               <div style={{ background: C.bgCard, border: `1px solid ${C.border}`, borderRadius: 12 }}>
-                {logs.length > 0 ? logs.slice(0, 50).map(l => (
+                {logs.length > 0 ? logs.map(l => (
                   <div key={l.id} style={{ padding: 12, borderBottom: `1px solid ${C.borderLight}`, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                     <div style={{ flex: 1 }}>
                       <p style={{ color: C.text, fontSize: 13 }}>{l.action}</p>
@@ -898,9 +899,34 @@ export default function Admin() {
                     </div>
                   )}
                 </div>
+
+                {/* Device Fingerprint Restriction */}
+                <div style={{ background: systemStatus.fingerprint_restriction_enabled ? 'rgba(139,92,246,0.1)' : 'rgba(245,158,11,0.1)', border: `1px solid ${systemStatus.fingerprint_restriction_enabled ? 'rgba(139,92,246,0.3)' : 'rgba(245,158,11,0.3)'}`, borderRadius: 12, padding: 16, marginTop: 16 }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
+                    <div>
+                      <p style={{ color: C.text, fontWeight: 600, margin: 0 }}>📱 Device Fingerprint</p>
+                      <p style={{ color: C.textMuted, fontSize: 12, margin: '4px 0 0' }}>One account per device (blocks VPN bypass)</p>
+                    </div>
+                    <div onClick={() => toggleService('fingerprint_restriction_enabled')} style={{ width: 50, height: 28, borderRadius: 14, background: systemStatus.fingerprint_restriction_enabled ? '#8B5CF6' : '#6b7280', padding: 3, cursor: 'pointer' }}>
+                      <div style={{ width: 22, height: 22, borderRadius: 11, background: '#fff', transform: systemStatus.fingerprint_restriction_enabled ? 'translateX(22px)' : 'translateX(0)', transition: 'all 0.2s' }} />
+                    </div>
+                  </div>
+                  
+                  {systemStatus.fingerprint_restriction_enabled ? (
+                    <div style={{ background: C.bg, borderRadius: 10, padding: 12, marginTop: 12 }}>
+                      <p style={{ color: '#8B5CF6', fontSize: 13, fontWeight: 600, margin: '0 0 4px' }}>✅ Fingerprint Check ACTIVE</p>
+                      <p style={{ color: C.textMuted, fontSize: 12, margin: 0 }}>Even with VPN, same device = blocked. Uses browser/screen/GPU fingerprint.</p>
+                    </div>
+                  ) : (
+                    <div style={{ background: C.bg, borderRadius: 10, padding: 12, marginTop: 12 }}>
+                      <p style={{ color: '#f59e0b', fontSize: 13, fontWeight: 600, margin: '0 0 4px' }}>⚠️ Fingerprint Check DISABLED</p>
+                      <p style={{ color: C.textMuted, fontSize: 12, margin: 0 }}>VPN users can bypass IP restriction</p>
+                    </div>
+                  )}
+                </div>
                 
                 <p style={{ color: C.textMuted, fontSize: 11, marginTop: 12, marginBottom: 0 }}>
-                  💡 Turn OFF when testing features that require multiple accounts. Turn ON in production to prevent fraud.
+                  💡 IP + Fingerprint together = maximum protection. Fraudsters can't bypass with VPN alone.
                 </p>
               </div>
 
