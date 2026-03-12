@@ -227,7 +227,8 @@ async function initDB() {
       await c.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS reset_expires TIMESTAMP`);
       await c.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS registration_ip VARCHAR(50)`);
       await c.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS device_fingerprint VARCHAR(50)`);
-      console.log('✅ Database columns verified (including registration_ip, device_fingerprint)');
+      await c.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS first_deposit_bonus_received BOOLEAN DEFAULT FALSE`);
+      console.log('✅ Database columns verified (including registration_ip, device_fingerprint, first_deposit_bonus_received)');
     } catch (e) {
       console.log('⚠️ Column migration error:', e.message);
     }
@@ -653,12 +654,15 @@ const getSystemStatus = async () => {
       welcome_bonus_amount: 0,
       funding_bonus_enabled: false,
       funding_bonus_percent: 0,
+      first_deposit_bonus_enabled: false,
+      first_deposit_minimum: 300,
+      first_deposit_bonus_amount: 100,
       ip_restriction_enabled: true,
       fingerprint_restriction_enabled: true
     };
     return { ...defaults, ...(r.rows[0]?.value || {}) };
   } catch (e) {
-    return { maintenance_mode: false, payment_enabled: true, education_enabled: true, giftcards_enabled: true, betting_enabled: true, welcome_bonus_enabled: false, welcome_bonus_amount: 0, funding_bonus_enabled: false, funding_bonus_percent: 0, ip_restriction_enabled: true, fingerprint_restriction_enabled: true };
+    return { maintenance_mode: false, payment_enabled: true, education_enabled: true, giftcards_enabled: true, betting_enabled: true, welcome_bonus_enabled: false, welcome_bonus_amount: 0, funding_bonus_enabled: false, funding_bonus_percent: 0, first_deposit_bonus_enabled: false, first_deposit_minimum: 300, first_deposit_bonus_amount: 100, ip_restriction_enabled: true, fingerprint_restriction_enabled: true };
   }
 };
 
@@ -1103,35 +1107,63 @@ app.post('/api/webhook/monnify', express.raw({ type: 'application/json' }), asyn
       // Check for funding bonus
       let bonusAmount = 0;
       let bonusPercent = 0;
+      let firstDepositBonus = 0;
       try {
         const systemSettings = await pool.query("SELECT value FROM settings WHERE key = 'system'");
         if (systemSettings.rows.length > 0) {
           const settings = systemSettings.rows[0].value;
+          
+          // Regular funding bonus (percentage of deposit)
           if (settings.funding_bonus_enabled && settings.funding_bonus_percent > 0) {
             bonusPercent = parseFloat(settings.funding_bonus_percent);
             bonusAmount = amount * (bonusPercent / 100);
             console.log(`🎁 Funding bonus: ${bonusPercent}% = ₦${bonusAmount.toFixed(2)}`);
+          }
+          
+          // First deposit bonus (one-time, requires minimum deposit)
+          if (settings.first_deposit_bonus_enabled && !user.first_deposit_bonus_received) {
+            const minDeposit = parseFloat(settings.first_deposit_minimum) || 300;
+            const bonusAmt = parseFloat(settings.first_deposit_bonus_amount) || 100;
+            
+            console.log(`🎁 First deposit check: Deposited ₦${amount}, Minimum: ₦${minDeposit}`);
+            
+            if (amount >= minDeposit) {
+              firstDepositBonus = bonusAmt;
+              // Mark user as having received first deposit bonus
+              await pool.query('UPDATE users SET first_deposit_bonus_received = TRUE WHERE id = $1', [user.id]);
+              console.log(`🎁 First Deposit Bonus UNLOCKED! +₦${firstDepositBonus}`);
+            } else {
+              console.log(`ℹ️ Deposit ₦${amount} below minimum ₦${minDeposit} for first deposit bonus`);
+            }
           }
         }
       } catch (e) {
         console.log('⚠️ Could not check funding bonus settings:', e.message);
       }
       
-      const totalCredit = amount + bonusAmount;
+      const totalCredit = amount + bonusAmount + firstDepositBonus;
       
-      // Credit wallet with total amount (original + bonus)
+      // Build description
+      let description = `Bank Transfer - ${payerBank}`;
+      let bonusDescription = [];
+      if (bonusAmount > 0) bonusDescription.push(`${bonusPercent}% bonus: +₦${bonusAmount.toFixed(0)}`);
+      if (firstDepositBonus > 0) bonusDescription.push(`First deposit bonus: +₦${firstDepositBonus}`);
+      if (bonusDescription.length > 0) description += ` (${bonusDescription.join(', ')})`;
+      
+      // Credit wallet with total amount (original + all bonuses)
       const result = await creditWallet(
         user.id,
         totalCredit,
         'funding',
-        bonusAmount > 0 
-          ? `Bank Transfer - ${payerBank} (includes ${bonusPercent}% bonus: +₦${bonusAmount.toFixed(0)})`
-          : `Bank Transfer - ${payerBank}`,
-        { monnifyRef: transactionRef, paymentMethod: 'bank_transfer', payerBank, originalAmount: amount, bonusAmount, bonusPercent }
+        description,
+        { monnifyRef: transactionRef, paymentMethod: 'bank_transfer', payerBank, originalAmount: amount, bonusAmount, bonusPercent, firstDepositBonus }
       );
       
       if (result.success) {
-        console.log(`✅ Wallet credited! Amount: ₦${amount}${bonusAmount > 0 ? ` + ₦${bonusAmount.toFixed(0)} bonus` : ''} = ₦${totalCredit.toFixed(0)} | New balance: ₦${result.newBalance}`);
+        const bonusLog = [];
+        if (bonusAmount > 0) bonusLog.push(`₦${bonusAmount.toFixed(0)} funding bonus`);
+        if (firstDepositBonus > 0) bonusLog.push(`₦${firstDepositBonus} first deposit bonus`);
+        console.log(`✅ Wallet credited! Amount: ₦${amount}${bonusLog.length > 0 ? ` + ${bonusLog.join(' + ')}` : ''} = ₦${totalCredit.toFixed(0)} | New balance: ₦${result.newBalance}`);
         return res.json({ success: true, message: 'Wallet credited' });
       } else {
         console.log('❌ Failed to credit wallet:', result.error);
@@ -5319,7 +5351,7 @@ app.get('/api/admin/users', adminAuth, async (req, res) => {
       q += ' WHERE email ILIKE $1 OR phone ILIKE $1 OR first_name ILIKE $1 OR last_name ILIKE $1';
       p.push(`%${search}%`);
     }
-    q += ' ORDER BY created_at DESC LIMIT 500';
+    q += ' ORDER BY created_at DESC LIMIT 2000';
     const r = await pool.query(q, p);
     
     // Also get total count
@@ -5473,7 +5505,7 @@ app.delete('/api/admin/users/:id', adminAuth, async (req, res) => {
 
 app.get('/api/admin/transactions', adminAuth, async (_, res) => {
   try {
-    const r = await pool.query('SELECT t.*, u.email, u.first_name, u.last_name FROM transactions t LEFT JOIN users u ON t.user_id=u.id ORDER BY t.created_at DESC LIMIT 500');
+    const r = await pool.query('SELECT t.*, u.email, u.first_name, u.last_name FROM transactions t LEFT JOIN users u ON t.user_id=u.id ORDER BY t.created_at DESC LIMIT 2000');
     res.json({ transactions: r.rows });
   } catch (e) {
     res.json({ transactions: [] });
@@ -5482,7 +5514,7 @@ app.get('/api/admin/transactions', adminAuth, async (_, res) => {
 
 app.get('/api/admin/logs', adminAuth, async (_, res) => {
   try {
-    const r = await pool.query('SELECT l.*, u.email, u.first_name, u.last_name FROM activity_logs l LEFT JOIN users u ON l.user_id=u.id ORDER BY l.created_at DESC LIMIT 500');
+    const r = await pool.query('SELECT l.*, u.email, u.first_name, u.last_name FROM activity_logs l LEFT JOIN users u ON l.user_id=u.id ORDER BY l.created_at DESC LIMIT 2000');
     res.json({ logs: r.rows });
   } catch (e) {
     res.json({ logs: [] });
@@ -5559,12 +5591,15 @@ app.get('/api/admin/settings/system', adminAuth, async (_, res) => {
       welcome_bonus_amount: 0,
       funding_bonus_enabled: false,
       funding_bonus_percent: 0,
+      first_deposit_bonus_enabled: false,
+      first_deposit_minimum: 300,
+      first_deposit_bonus_amount: 100,
       ip_restriction_enabled: true,
       fingerprint_restriction_enabled: true
     };
     res.json({ settings: { ...defaults, ...(r.rows[0]?.value || {}) } });
   } catch (e) {
-    res.json({ settings: { maintenance_mode: false, payment_enabled: true, airtime_enabled: true, data_enabled: true, electricity_enabled: true, cable_enabled: true, kyc_enabled: true, education_enabled: true, giftcards_enabled: true, international_enabled: true, betting_enabled: true, welcome_bonus_enabled: false, welcome_bonus_amount: 0, funding_bonus_enabled: false, funding_bonus_percent: 0, ip_restriction_enabled: true, fingerprint_restriction_enabled: true } });
+    res.json({ settings: { maintenance_mode: false, payment_enabled: true, airtime_enabled: true, data_enabled: true, electricity_enabled: true, cable_enabled: true, kyc_enabled: true, education_enabled: true, giftcards_enabled: true, international_enabled: true, betting_enabled: true, welcome_bonus_enabled: false, welcome_bonus_amount: 0, funding_bonus_enabled: false, funding_bonus_percent: 0, first_deposit_bonus_enabled: false, first_deposit_minimum: 300, first_deposit_bonus_amount: 100, ip_restriction_enabled: true, fingerprint_restriction_enabled: true } });
   }
 });
 
