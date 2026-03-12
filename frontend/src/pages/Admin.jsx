@@ -45,6 +45,9 @@ export default function Admin() {
     welcome_bonus_amount: 0,
     funding_bonus_enabled: false,
     funding_bonus_percent: 0,
+    first_deposit_bonus_enabled: false,
+    first_deposit_minimum: 300,
+    first_deposit_bonus_amount: 100,
     ip_restriction_enabled: true,
     fingerprint_restriction_enabled: true
   });
@@ -79,6 +82,9 @@ export default function Admin() {
   // User filtering
   const [userStatusFilter, setUserStatusFilter] = useState('all');
   const [userSortBy, setUserSortBy] = useState('newest');
+
+  // Log search
+  const [logSearch, setLogSearch] = useState('');
 
   // Exchange rate state
   const [exchangeRates, setExchangeRates] = useState({
@@ -164,6 +170,18 @@ export default function Admin() {
         default: return new Date(b.created_at) - new Date(a.created_at); // newest
       }
     });
+
+  // Filter logs by search
+  const filteredLogs = logs.filter(l => {
+    if (!logSearch) return true;
+    const searchLower = logSearch.toLowerCase();
+    return (
+      l.action?.toLowerCase().includes(searchLower) ||
+      l.email?.toLowerCase().includes(searchLower) ||
+      l.ip_address?.toLowerCase().includes(searchLower) ||
+      l.device_type?.toLowerCase().includes(searchLower)
+    );
+  });
 
   const copyToClipboard = (text) => {
     navigator.clipboard.writeText(text);
@@ -781,12 +799,23 @@ export default function Admin() {
           {/* LOGS */}
           {tab === 'logs' && (
             <div>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 }}>
-                <h2 style={{ fontSize: 20, fontWeight: 700, color: C.text }}>Activity Logs ({logs.length})</h2>
-                {logs.length > 0 && <button onClick={async () => { if (!confirm('Delete ALL logs?')) return; await fetch('/api/admin/logs', { method: 'DELETE', headers: { 'x-admin-key': adminKey } }); fetchData(); }} style={{ padding: '8px 14px', borderRadius: 8, background: 'rgba(239,68,68,0.1)', border: 'none', color: '#ef4444', cursor: 'pointer', fontSize: 12 }}>🗑️ Clear All</button>}
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16, flexWrap: 'wrap', gap: 10 }}>
+                <div>
+                  <h2 style={{ fontSize: 20, fontWeight: 700, color: C.text, margin: 0 }}>Activity Logs ({filteredLogs.length})</h2>
+                  <p style={{ color: C.textMuted, fontSize: 12, margin: '4px 0 0' }}>Total: {logs.length} logs</p>
+                </div>
+                <div style={{ display: 'flex', gap: 10 }}>
+                  <input 
+                    value={logSearch} 
+                    onChange={e => setLogSearch(e.target.value)} 
+                    placeholder="🔍 Search logs..." 
+                    style={{ padding: '10px 14px', borderRadius: 10, background: C.bgCard, border: `1px solid ${C.border}`, color: C.text, fontSize: 14, width: 200 }} 
+                  />
+                  {logs.length > 0 && <button onClick={async () => { if (!confirm('Delete ALL logs?')) return; await fetch('/api/admin/logs', { method: 'DELETE', headers: { 'x-admin-key': adminKey } }); fetchData(); }} style={{ padding: '8px 14px', borderRadius: 8, background: 'rgba(239,68,68,0.1)', border: 'none', color: '#ef4444', cursor: 'pointer', fontSize: 12 }}>🗑️ Clear All</button>}
+                </div>
               </div>
               <div style={{ background: C.bgCard, border: `1px solid ${C.border}`, borderRadius: 12 }}>
-                {logs.length > 0 ? logs.map(l => (
+                {filteredLogs.length > 0 ? filteredLogs.map(l => (
                   <div key={l.id} style={{ padding: 12, borderBottom: `1px solid ${C.borderLight}`, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                     <div style={{ flex: 1 }}>
                       <p style={{ color: C.text, fontSize: 13 }}>{l.action}</p>
@@ -797,7 +826,7 @@ export default function Admin() {
                       <button onClick={async () => { await fetch(`/api/admin/logs/${l.id}`, { method: 'DELETE', headers: { 'x-admin-key': adminKey } }); setLogs(logs.filter(x => x.id !== l.id)); }} style={{ padding: '4px 8px', borderRadius: 6, background: 'rgba(239,68,68,0.1)', border: 'none', color: '#ef4444', cursor: 'pointer', fontSize: 11 }}>✕</button>
                     </div>
                   </div>
-                )) : <p style={{ padding: 30, textAlign: 'center', color: C.textMuted }}>No logs</p>}
+                )) : <p style={{ padding: 30, textAlign: 'center', color: C.textMuted }}>{logSearch ? 'No logs match your search' : 'No logs'}</p>}
               </div>
             </div>
           )}
@@ -1034,6 +1063,79 @@ export default function Admin() {
                     <p style={{ color: '#8B5CF6', fontSize: 12, marginTop: 10, marginBottom: 0 }}>
                       ✅ Users get +{systemStatus.funding_bonus_percent}% extra (e.g., fund ₦10,000 → get ₦{(10000 * (1 + systemStatus.funding_bonus_percent/100)).toLocaleString()})
                     </p>
+                  )}
+                </div>
+
+                {/* First Deposit Bonus - Anti-Fraud */}
+                <div style={{ background: systemStatus.first_deposit_bonus_enabled ? 'rgba(34,197,94,0.1)' : 'rgba(107,114,128,0.1)', border: `1px solid ${systemStatus.first_deposit_bonus_enabled ? 'rgba(34,197,94,0.3)' : 'rgba(107,114,128,0.3)'}`, borderRadius: 12, padding: 16, marginTop: 16 }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
+                    <div>
+                      <p style={{ color: C.text, fontWeight: 600, margin: 0 }}>🔐 First Deposit Bonus</p>
+                      <p style={{ color: C.textMuted, fontSize: 12, margin: '4px 0 0' }}>Bonus unlocks only after first deposit (anti-fraud)</p>
+                    </div>
+                    <div onClick={() => toggleService('first_deposit_bonus_enabled')} style={{ width: 50, height: 28, borderRadius: 14, background: systemStatus.first_deposit_bonus_enabled ? '#22C55E' : '#6b7280', padding: 3, cursor: 'pointer' }}>
+                      <div style={{ width: 22, height: 22, borderRadius: 11, background: '#fff', transform: systemStatus.first_deposit_bonus_enabled ? 'translateX(22px)' : 'translateX(0)', transition: 'all 0.2s' }} />
+                    </div>
+                  </div>
+                  
+                  {systemStatus.first_deposit_bonus_enabled && (
+                    <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
+                      <div style={{ flex: 1, minWidth: 120 }}>
+                        <label style={{ color: C.textMuted, fontSize: 11 }}>Minimum Deposit:</label>
+                        <input 
+                          type="number" 
+                          value={systemStatus.first_deposit_minimum || 300}
+                          onChange={e => {
+                            const newStatus = { ...systemStatus, first_deposit_minimum: parseFloat(e.target.value) || 0 };
+                            setSystemStatus(newStatus);
+                          }}
+                          placeholder="₦300"
+                          style={{ width: '100%', padding: 10, borderRadius: 8, background: C.bg, border: `1px solid ${C.border}`, color: C.text, fontSize: 14, marginTop: 4 }}
+                        />
+                      </div>
+                      <div style={{ flex: 1, minWidth: 120 }}>
+                        <label style={{ color: C.textMuted, fontSize: 11 }}>Bonus Amount:</label>
+                        <input 
+                          type="number" 
+                          value={systemStatus.first_deposit_bonus_amount || 100}
+                          onChange={e => {
+                            const newStatus = { ...systemStatus, first_deposit_bonus_amount: parseFloat(e.target.value) || 0 };
+                            setSystemStatus(newStatus);
+                          }}
+                          placeholder="₦100"
+                          style={{ width: '100%', padding: 10, borderRadius: 8, background: C.bg, border: `1px solid ${C.border}`, color: C.text, fontSize: 14, marginTop: 4 }}
+                        />
+                      </div>
+                      <button 
+                        onClick={async () => {
+                          try {
+                            const r = await fetch('/api/admin/settings/system', { 
+                              method: 'PUT', 
+                              headers: { 'Content-Type': 'application/json', 'x-admin-key': adminKey }, 
+                              body: JSON.stringify({ settings: systemStatus }) 
+                            });
+                            if (r.ok) alert('✅ First deposit bonus saved!');
+                            else alert('Failed to save');
+                          } catch(e) { alert('Failed'); }
+                        }}
+                        style={{ padding: '10px 16px', borderRadius: 8, background: '#22C55E', color: '#fff', border: 'none', fontWeight: 600, cursor: 'pointer', marginTop: 18 }}
+                      >
+                        Save
+                      </button>
+                    </div>
+                  )}
+                  
+                  {systemStatus.first_deposit_bonus_enabled && (
+                    <div style={{ background: C.bg, borderRadius: 10, padding: 12, marginTop: 12 }}>
+                      <p style={{ color: '#22C55E', fontSize: 13, fontWeight: 600, margin: '0 0 4px' }}>🛡️ Anti-Fraud Protection ACTIVE</p>
+                      <p style={{ color: C.textMuted, fontSize: 12, margin: 0 }}>
+                        User deposits ₦{systemStatus.first_deposit_minimum || 300}+ → Gets ₦{systemStatus.first_deposit_bonus_amount || 100} bonus (one-time only)
+                      </p>
+                      <p style={{ color: C.textMuted, fontSize: 11, marginTop: 6, marginBottom: 0 }}>
+                        ✓ Fraudsters must spend money first to get bonus<br/>
+                        ✓ Each user can only receive this bonus once
+                      </p>
+                    </div>
                   )}
                 </div>
               </div>
