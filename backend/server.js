@@ -1200,6 +1200,11 @@ app.get('/api/health', async (req, res) => {
   }
 });
 
+// Super fast ping - keeps server warm (use with cron-job.org every 5 mins)
+app.get('/api/ping', (req, res) => {
+  res.json({ pong: Date.now() });
+});
+
 // Test endpoint
 app.get('/api/test', (req, res) => {
   res.json({ message: 'API is working!', openai: !!OPENAI_API_KEY, kyc: !!KYC_API_KEY });
@@ -1682,6 +1687,56 @@ app.post('/api/auth/login', authLimiter, async (req, res) => {
   } catch (e) {
     console.error('❌ Login error:', e.message);
     res.status(500).json({ error: 'Login failed: ' + e.message });
+  }
+});
+
+// Biometric login - trusts device credential
+app.post('/api/auth/biometric-login', authLimiter, async (req, res) => {
+  try {
+    const { email } = req.body;
+    
+    if (!email) {
+      return res.status(400).json({ error: 'Email required' });
+    }
+    
+    console.log('🔐 Biometric login attempt:', email);
+    
+    // Find user by email
+    const r = await pool.query('SELECT * FROM users WHERE email=$1', [email.toLowerCase().trim()]);
+    
+    if (!r.rows[0]) {
+      console.log('❌ Biometric user not found:', email);
+      return res.status(401).json({ error: 'User not found' });
+    }
+    
+    // Check status
+    if (r.rows[0].status !== 'active') {
+      console.log('❌ Account blocked:', email);
+      return res.status(403).json({ error: 'Account is blocked. Contact support.' });
+    }
+    
+    const u = r.rows[0];
+    const token = jwt.sign({ userId: u.id }, JWT_SECRET, { expiresIn: '30d' });
+    
+    await logActivity(u.id, 'biometric_login', req);
+    
+    console.log('✅ Biometric login successful:', u.email);
+    res.json({ 
+      token, 
+      user: { 
+        id: u.id, 
+        name: `${u.first_name} ${u.last_name}`, 
+        first_name: u.first_name,
+        last_name: u.last_name,
+        email: u.email, 
+        phone: u.phone, 
+        balance: parseFloat(u.balance), 
+        status: u.status 
+      } 
+    });
+  } catch (e) {
+    console.error('❌ Biometric login error:', e.message);
+    res.status(500).json({ error: 'Biometric login failed' });
   }
 });
 
@@ -5717,6 +5772,119 @@ app.delete('/api/admin/transactions', adminAuth, async (req, res) => {
   } catch (e) {
     console.error('Delete all transactions error:', e);
     res.status(500).json({ error: 'Failed to delete transactions' });
+  }
+});
+
+// ===========================================
+// MARKETING - EXPORT USER CONTACTS
+// ===========================================
+
+// Get user contact list with filters
+app.get('/api/admin/export/contacts', adminAuth, async (req, res) => {
+  try {
+    const { filter } = req.query; // 'all', 'inactive', 'active', 'zero_balance'
+    
+    let query = `
+      SELECT 
+        u.id,
+        u.first_name,
+        u.last_name,
+        u.email,
+        u.phone,
+        u.balance,
+        u.created_at,
+        u.status,
+        (SELECT COUNT(*) FROM transactions WHERE user_id = u.id AND type != 'funding') as transaction_count,
+        (SELECT MAX(created_at) FROM transactions WHERE user_id = u.id) as last_transaction
+      FROM users u
+      WHERE u.status = 'active'
+    `;
+    
+    if (filter === 'inactive') {
+      // Users with 0 transactions (excluding funding)
+      query += ` AND (SELECT COUNT(*) FROM transactions WHERE user_id = u.id AND type != 'funding') = 0`;
+    } else if (filter === 'active') {
+      // Users with at least 1 transaction
+      query += ` AND (SELECT COUNT(*) FROM transactions WHERE user_id = u.id AND type != 'funding') > 0`;
+    } else if (filter === 'zero_balance') {
+      // Users with zero balance
+      query += ` AND u.balance = 0`;
+    } else if (filter === 'has_balance') {
+      // Users with balance but no transactions
+      query += ` AND u.balance > 0 AND (SELECT COUNT(*) FROM transactions WHERE user_id = u.id AND type != 'funding') = 0`;
+    }
+    
+    query += ` ORDER BY u.created_at DESC`;
+    
+    const result = await pool.query(query);
+    
+    // Prepare contact lists
+    const contacts = result.rows.map(u => ({
+      id: u.id,
+      name: `${u.first_name} ${u.last_name}`,
+      firstName: u.first_name,
+      email: u.email,
+      phone: u.phone,
+      balance: parseFloat(u.balance || 0),
+      transactions: parseInt(u.transaction_count || 0),
+      joined: u.created_at,
+      lastTransaction: u.last_transaction
+    }));
+    
+    // Generate CSV data
+    const emails = contacts.map(c => c.email).filter(Boolean).join('\n');
+    const phones = contacts.map(c => c.phone).filter(Boolean).join('\n');
+    const csv = [
+      'Name,Email,Phone,Balance,Transactions,Joined',
+      ...contacts.map(c => 
+        `"${c.name}",${c.email},${c.phone},${c.balance},${c.transactions},${new Date(c.joined).toLocaleDateString()}`
+      )
+    ].join('\n');
+    
+    console.log(`📧 Export contacts: ${contacts.length} users (filter: ${filter || 'all'})`);
+    
+    res.json({
+      success: true,
+      filter: filter || 'all',
+      count: contacts.length,
+      contacts,
+      exports: {
+        emails,
+        phones,
+        csv
+      },
+      summary: {
+        total: contacts.length,
+        withEmail: contacts.filter(c => c.email).length,
+        withPhone: contacts.filter(c => c.phone).length,
+        avgBalance: contacts.length > 0 ? (contacts.reduce((sum, c) => sum + c.balance, 0) / contacts.length).toFixed(2) : 0
+      }
+    });
+  } catch (e) {
+    console.error('Export contacts error:', e);
+    res.status(500).json({ error: 'Failed to export contacts' });
+  }
+});
+
+// Quick stats for marketing dashboard
+app.get('/api/admin/marketing/stats', adminAuth, async (req, res) => {
+  try {
+    const stats = await pool.query(`
+      SELECT 
+        (SELECT COUNT(*) FROM users WHERE status = 'active') as total_users,
+        (SELECT COUNT(*) FROM users WHERE status = 'active' AND (SELECT COUNT(*) FROM transactions WHERE user_id = users.id AND type != 'funding') = 0) as inactive_users,
+        (SELECT COUNT(*) FROM users WHERE status = 'active' AND (SELECT COUNT(*) FROM transactions WHERE user_id = users.id AND type != 'funding') > 0) as active_users,
+        (SELECT COUNT(*) FROM users WHERE status = 'active' AND balance = 0) as zero_balance_users,
+        (SELECT COUNT(*) FROM users WHERE status = 'active' AND balance > 0 AND (SELECT COUNT(*) FROM transactions WHERE user_id = users.id AND type != 'funding') = 0) as funded_but_inactive
+    `);
+    
+    res.json({
+      success: true,
+      stats: stats.rows[0]
+    });
+  } catch (e) {
+    console.error('Marketing stats error:', e);
+    res.status(500).json({ error: 'Failed to get stats' });
   }
 });
 
