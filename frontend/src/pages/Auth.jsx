@@ -113,6 +113,15 @@ const getStoredCredential = () => {
   try {
     const cred = localStorage.getItem('biometric_credential');
     const email = localStorage.getItem('biometric_email');
+    const storedRpId = localStorage.getItem('biometric_rpid');
+    
+    // Check if credential was created for this domain
+    if (storedRpId && storedRpId !== window.location.hostname) {
+      console.log('Credential from different domain, clearing...');
+      clearStoredCredential();
+      return null;
+    }
+    
     if (cred && email) {
       return { credentialId: cred, email };
     }
@@ -127,6 +136,7 @@ const storeCredential = (credentialId, email) => {
   try {
     localStorage.setItem('biometric_credential', credentialId);
     localStorage.setItem('biometric_email', email);
+    localStorage.setItem('biometric_rpid', window.location.hostname);
   } catch (e) {
     console.error('Store credential error:', e);
   }
@@ -136,6 +146,7 @@ const storeCredential = (credentialId, email) => {
 const clearStoredCredential = () => {
   localStorage.removeItem('biometric_credential');
   localStorage.removeItem('biometric_email');
+  localStorage.removeItem('biometric_rpid');
 };
 
 // Convert base64 to ArrayBuffer
@@ -205,20 +216,32 @@ const registerBiometric = async (userId, userEmail, userName) => {
 // Authenticate with biometric
 const authenticateWithBiometric = async () => {
   const stored = getStoredCredential();
-  if (!stored) throw new Error('No stored credential');
+  if (!stored || !stored.credentialId || !stored.email) {
+    throw new Error('No stored credential');
+  }
   
   const challenge = new Uint8Array(32);
   crypto.getRandomValues(challenge);
   
+  // Try to decode the credential ID
+  let credentialIdBuffer;
+  try {
+    credentialIdBuffer = base64ToArrayBuffer(stored.credentialId);
+  } catch (e) {
+    console.error('Invalid credential ID format');
+    throw new Error('Invalid credential');
+  }
+  
   const publicKeyCredentialRequestOptions = {
     challenge: challenge,
     allowCredentials: [{
-      id: base64ToArrayBuffer(stored.credentialId),
+      id: credentialIdBuffer,
       type: 'public-key',
-      transports: ['internal']
+      // Don't specify transports - let the browser figure it out (better iOS compatibility)
     }],
     userVerification: 'required',
-    timeout: 60000
+    timeout: 60000,
+    rpId: window.location.hostname
   };
   
   const assertion = await navigator.credentials.get({
@@ -423,6 +446,10 @@ export default function Auth() {
     try {
       const email = await authenticateWithBiometric();
       
+      if (!email) {
+        throw new Error('No email found');
+      }
+      
       // Login with stored email (request special biometric token from server)
       const { data } = await api.post('/auth/biometric-login', { email });
       
@@ -432,13 +459,26 @@ export default function Auth() {
       navigate('/dashboard');
     } catch (e) {
       console.error('Biometric login error:', e);
+      
+      // Handle different error types
       if (e.name === 'NotAllowedError') {
-        setError('Biometric authentication cancelled');
-      } else {
-        setError('Biometric login failed. Please use password.');
-        // Clear invalid credential
+        // User cancelled - don't clear credential
+        setError('Authentication cancelled. Try again or use password.');
+      } else if (e.name === 'InvalidStateError' || e.name === 'NotFoundError' || e.message?.includes('No stored credential')) {
+        // Credential is invalid/missing - clear it
         clearStoredCredential();
         setHasStoredCredential(false);
+        setError('Biometric not set up. Please login with password.');
+      } else if (e.response?.status === 404 || e.response?.status === 401) {
+        // Server doesn't recognize user - clear credential
+        clearStoredCredential();
+        setHasStoredCredential(false);
+        setError('Session expired. Please login with password.');
+      } else {
+        // Other errors - clear credential to be safe (especially for iOS quirks)
+        clearStoredCredential();
+        setHasStoredCredential(false);
+        setError('Biometric failed. Please login with password.');
       }
     }
     setLoading(false);
