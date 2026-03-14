@@ -534,6 +534,7 @@ export default function Admin() {
     { id: 'users', name: '👥 Users' },
     { id: 'transactions', name: '💳 Transactions' },
     { id: 'logs', name: '📋 Logs' },
+    { id: 'marketing', name: '📧 Marketing' },
     { id: 'announcements', name: '📢 Announcements' },
     { id: 'settings', name: '⚙️ Settings' }
   ];
@@ -827,6 +828,162 @@ export default function Admin() {
                     </div>
                   </div>
                 )) : <p style={{ padding: 30, textAlign: 'center', color: C.textMuted }}>{logSearch ? 'No logs match your search' : 'No logs'}</p>}
+              </div>
+            </div>
+          )}
+
+          {/* MARKETING */}
+          {tab === 'marketing' && (
+            <div>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 20 }}>
+                <div>
+                  <h2 style={{ fontSize: 20, fontWeight: 700, color: C.text }}>📧 Marketing & Outreach</h2>
+                  <p style={{ color: C.textMuted, fontSize: 13, marginTop: 4 }}>Export all user contacts for promotional campaigns</p>
+                </div>
+              </div>
+
+              {/* Stats */}
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 16, marginBottom: 24 }}>
+                <div style={{ background: 'rgba(139,92,246,0.1)', border: '1px solid rgba(139,92,246,0.3)', borderRadius: 16, padding: 24, textAlign: 'center' }}>
+                  <p style={{ color: '#8B5CF6', fontSize: 48, fontWeight: 700 }}>{users.length}</p>
+                  <p style={{ color: C.textMuted, fontSize: 14 }}>Total Users</p>
+                </div>
+                <div style={{ background: 'rgba(34,197,94,0.1)', border: '1px solid rgba(34,197,94,0.3)', borderRadius: 16, padding: 24, textAlign: 'center' }}>
+                  <p style={{ color: '#22C55E', fontSize: 48, fontWeight: 700 }}>{users.filter(u => u.email).length}</p>
+                  <p style={{ color: C.textMuted, fontSize: 14 }}>With Email</p>
+                </div>
+                <div style={{ background: 'rgba(6,182,212,0.1)', border: '1px solid rgba(6,182,212,0.3)', borderRadius: 16, padding: 24, textAlign: 'center' }}>
+                  <p style={{ color: '#06B6D4', fontSize: 48, fontWeight: 700 }}>{users.filter(u => u.phone).length}</p>
+                  <p style={{ color: C.textMuted, fontSize: 14 }}>With Phone</p>
+                </div>
+              </div>
+
+              {/* Export Buttons */}
+              <div style={{ background: C.bgCard, border: `1px solid ${C.border}`, borderRadius: 16, padding: 24, marginBottom: 20 }}>
+                <h3 style={{ color: C.text, fontSize: 18, fontWeight: 600, marginBottom: 20 }}>📋 Export All Contacts</h3>
+                
+                <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap' }}>
+                  {/* Copy Emails */}
+                  <button 
+                    onClick={() => {
+                      const emails = users.map(u => u.email).filter(Boolean).join('\n');
+                      navigator.clipboard.writeText(emails);
+                      alert(`✅ ${users.filter(u => u.email).length} emails copied to clipboard!`);
+                    }}
+                    style={{ 
+                      padding: '20px 32px', 
+                      borderRadius: 12, 
+                      background: 'linear-gradient(135deg, #22C55E, #16A34A)', 
+                      border: 'none', 
+                      color: '#fff', 
+                      cursor: 'pointer', 
+                      fontSize: 18, 
+                      fontWeight: 600,
+                      display: 'flex',
+                      flexDirection: 'column',
+                      alignItems: 'center',
+                      gap: 8,
+                      minWidth: 200
+                    }}
+                  >
+                    <span style={{ fontSize: 32 }}>📧</span>
+                    <span>Copy All Emails</span>
+                    <span style={{ fontSize: 12, opacity: 0.8 }}>{users.filter(u => u.email).length} emails</span>
+                  </button>
+
+                  {/* Copy Phones */}
+                  <button 
+                    onClick={() => {
+                      const phones = users.map(u => u.phone).filter(Boolean).join('\n');
+                      navigator.clipboard.writeText(phones);
+                      alert(`✅ ${users.filter(u => u.phone).length} phone numbers copied to clipboard!`);
+                    }}
+                    style={{ 
+                      padding: '20px 32px', 
+                      borderRadius: 12, 
+                      background: 'linear-gradient(135deg, #06B6D4, #0891B2)', 
+                      border: 'none', 
+                      color: '#fff', 
+                      cursor: 'pointer', 
+                      fontSize: 18, 
+                      fontWeight: 600,
+                      display: 'flex',
+                      flexDirection: 'column',
+                      alignItems: 'center',
+                      gap: 8,
+                      minWidth: 200
+                    }}
+                  >
+                    <span style={{ fontSize: 32 }}>📱</span>
+                    <span>Copy All Phones</span>
+                    <span style={{ fontSize: 12, opacity: 0.8 }}>{users.filter(u => u.phone).length} numbers</span>
+                  </button>
+
+                  {/* Download CSV */}
+                  <button 
+                    onClick={() => {
+                      const csv = [
+                        'First Name,Last Name,Email,Phone,Balance,Joined',
+                        ...users.map(u => 
+                          `"${u.first_name || ''}","${u.last_name || ''}",${u.email || ''},${u.phone || ''},${u.balance || 0},${new Date(u.created_at).toLocaleDateString()}`
+                        )
+                      ].join('\n');
+                      const blob = new Blob([csv], { type: 'text/csv' });
+                      const url = URL.createObjectURL(blob);
+                      const a = document.createElement('a');
+                      a.href = url;
+                      a.download = `onetap-all-users-${new Date().toISOString().split('T')[0]}.csv`;
+                      a.click();
+                    }}
+                    style={{ 
+                      padding: '20px 32px', 
+                      borderRadius: 12, 
+                      background: 'linear-gradient(135deg, #8B5CF6, #A855F7)', 
+                      border: 'none', 
+                      color: '#fff', 
+                      cursor: 'pointer', 
+                      fontSize: 18, 
+                      fontWeight: 600,
+                      display: 'flex',
+                      flexDirection: 'column',
+                      alignItems: 'center',
+                      gap: 8,
+                      minWidth: 200
+                    }}
+                  >
+                    <span style={{ fontSize: 32 }}>📄</span>
+                    <span>Download CSV</span>
+                    <span style={{ fontSize: 12, opacity: 0.8 }}>Full contact list</span>
+                  </button>
+                </div>
+              </div>
+
+              {/* Preview Table */}
+              <div style={{ background: C.bgCard, border: `1px solid ${C.border}`, borderRadius: 16, padding: 20 }}>
+                <h3 style={{ color: C.text, fontSize: 16, fontWeight: 600, marginBottom: 16 }}>👥 All Users Preview (First 50)</h3>
+                
+                <div style={{ maxHeight: 400, overflowY: 'auto', border: `1px solid ${C.border}`, borderRadius: 8 }}>
+                  <table style={{ width: '100%', borderCollapse: 'collapse' }}>
+                    <thead>
+                      <tr style={{ background: C.bgGlass, position: 'sticky', top: 0 }}>
+                        <th style={{ padding: 12, textAlign: 'left', color: C.textMuted, fontSize: 12, borderBottom: `1px solid ${C.border}` }}>Name</th>
+                        <th style={{ padding: 12, textAlign: 'left', color: C.textMuted, fontSize: 12, borderBottom: `1px solid ${C.border}` }}>Email</th>
+                        <th style={{ padding: 12, textAlign: 'left', color: C.textMuted, fontSize: 12, borderBottom: `1px solid ${C.border}` }}>Phone</th>
+                        <th style={{ padding: 12, textAlign: 'right', color: C.textMuted, fontSize: 12, borderBottom: `1px solid ${C.border}` }}>Joined</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {users.slice(0, 50).map(u => (
+                        <tr key={u.id} style={{ borderBottom: `1px solid ${C.borderLight}` }}>
+                          <td style={{ padding: 12, color: C.text, fontSize: 13 }}>{u.first_name} {u.last_name}</td>
+                          <td style={{ padding: 12, color: C.textMuted, fontSize: 12 }}>{u.email}</td>
+                          <td style={{ padding: 12, color: C.textMuted, fontSize: 12 }}>{u.phone}</td>
+                          <td style={{ padding: 12, color: C.textMuted, fontSize: 11, textAlign: 'right' }}>{new Date(u.created_at).toLocaleDateString()}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
               </div>
             </div>
           )}
