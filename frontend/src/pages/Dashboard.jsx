@@ -2,7 +2,7 @@ import { useState, useEffect, useRef } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
 import api from '../api';
 import { C, formatNaira, useUser, OneTapLogo } from '../App';
-import { Home, Clock, User, Phone, Wifi, Zap, Tv, Shield, Sparkles, Send, X, Plus, ChevronRight, Bell, Info, AlertTriangle, GraduationCap, Globe, Copy, Check, Eye, EyeOff, ArrowUpRight, ArrowDownLeft, CreditCard, Settings, Search, UserCheck, Loader, ArrowRight, BookOpen, Brain } from 'lucide-react';
+import { Home, Clock, User, Phone, Wifi, Zap, Tv, Shield, Sparkles, Send, X, Plus, ChevronRight, Bell, Info, AlertTriangle, GraduationCap, Globe, Copy, Check, Eye, EyeOff, ArrowUpRight, ArrowDownLeft, CreditCard, Settings, Search, UserCheck, Loader, ArrowRight, BookOpen, Brain, RefreshCw } from 'lucide-react';
 import { Gift } from 'lucide-react';
 
 const dashboardStyles = `
@@ -650,6 +650,7 @@ export default function Dashboard() {
   const [txs, setTxs] = useState([]);
   const [announcements, setAnnouncements] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
   const [showAI, setShowAI] = useState(false);
   const [showBalance, setShowBalance] = useState(true);
   const [copiedAccount, setCopiedAccount] = useState(false);
@@ -679,6 +680,19 @@ export default function Dashboard() {
       console.error('Load data error:', e);
     }
     setLoading(false);
+  };
+
+  const handleRefresh = async () => {
+    setRefreshing(true);
+    try {
+      await Promise.all([
+        refreshUser(),
+        loadData()
+      ]);
+    } catch (e) {
+      console.error('Refresh error:', e);
+    }
+    setRefreshing(false);
   };
 
   const copyAccountNumber = () => {
@@ -716,9 +730,29 @@ export default function Dashboard() {
               <h1 style={{ fontSize: 20, fontWeight: 700 }}>{user?.name?.split(' ')[0] || 'User'}</h1>
             </div>
           </div>
-          <button onClick={() => navigate('/notifications')} style={{ width: 44, height: 44, borderRadius: 14, background: 'rgba(255,255,255,0.05)', border: '1px solid rgba(255,255,255,0.08)', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer', color: 'rgba(255,255,255,0.6)' }}>
+          <div style={{ display: 'flex', gap: 10 }}>
+            <button 
+              onClick={handleRefresh} 
+              disabled={refreshing}
+              style={{ 
+                width: 44, 
+                height: 44, 
+                borderRadius: 14, 
+                background: 'rgba(255,255,255,0.05)', 
+                border: '1px solid rgba(255,255,255,0.08)', 
+                display: 'flex', 
+                alignItems: 'center', 
+                justifyContent: 'center', 
+                cursor: refreshing ? 'not-allowed' : 'pointer', 
+                color: refreshing ? '#8B5CF6' : 'rgba(255,255,255,0.6)' 
+              }}
+            >
+              <RefreshCw size={20} style={{ animation: refreshing ? 'spin 1s linear infinite' : 'none' }} />
+            </button>
+            <button onClick={() => navigate('/notifications')} style={{ width: 44, height: 44, borderRadius: 14, background: 'rgba(255,255,255,0.05)', border: '1px solid rgba(255,255,255,0.08)', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer', color: 'rgba(255,255,255,0.6)' }}>
             <Bell size={20} />
           </button>
+          </div>
         </div>
 
         <AnnouncementBanner announcements={announcements} />

@@ -1,7 +1,7 @@
 import { useState, useEffect } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
 import { C, useUser, OneTapLogo } from '../App';
-import { Mail, Lock, User, Phone, Eye, EyeOff, ArrowLeft, CheckCircle, KeyRound, Shield } from 'lucide-react';
+import { Mail, Lock, User, Phone, Eye, EyeOff, ArrowLeft, CheckCircle, KeyRound, Shield, Fingerprint } from 'lucide-react';
 import api from '../api';
 
 // Simple device fingerprinting function
@@ -84,6 +84,152 @@ const getDeviceFingerprint = async () => {
   // Convert to hex string
   const fingerprint = Math.abs(hash).toString(16).padStart(16, '0');
   return fingerprint;
+};
+
+// ============================================
+// BIOMETRIC (WebAuthn) HELPER FUNCTIONS
+// ============================================
+
+// Check if WebAuthn is supported
+const isBiometricSupported = () => {
+  return window.PublicKeyCredential !== undefined && 
+         typeof window.PublicKeyCredential === 'function';
+};
+
+// Check if platform authenticator is available (Face ID, Touch ID, Fingerprint)
+const checkBiometricAvailable = async () => {
+  if (!isBiometricSupported()) return false;
+  try {
+    const available = await PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable();
+    return available;
+  } catch (e) {
+    console.error('Biometric check error:', e);
+    return false;
+  }
+};
+
+// Get stored credential ID
+const getStoredCredential = () => {
+  try {
+    const cred = localStorage.getItem('biometric_credential');
+    const email = localStorage.getItem('biometric_email');
+    if (cred && email) {
+      return { credentialId: cred, email };
+    }
+  } catch (e) {
+    console.error('Get credential error:', e);
+  }
+  return null;
+};
+
+// Store credential
+const storeCredential = (credentialId, email) => {
+  try {
+    localStorage.setItem('biometric_credential', credentialId);
+    localStorage.setItem('biometric_email', email);
+  } catch (e) {
+    console.error('Store credential error:', e);
+  }
+};
+
+// Clear stored credential
+const clearStoredCredential = () => {
+  localStorage.removeItem('biometric_credential');
+  localStorage.removeItem('biometric_email');
+};
+
+// Convert base64 to ArrayBuffer
+const base64ToArrayBuffer = (base64) => {
+  const binaryString = atob(base64.replace(/-/g, '+').replace(/_/g, '/'));
+  const bytes = new Uint8Array(binaryString.length);
+  for (let i = 0; i < binaryString.length; i++) {
+    bytes[i] = binaryString.charCodeAt(i);
+  }
+  return bytes.buffer;
+};
+
+// Convert ArrayBuffer to base64
+const arrayBufferToBase64 = (buffer) => {
+  const bytes = new Uint8Array(buffer);
+  let binary = '';
+  for (let i = 0; i < bytes.byteLength; i++) {
+    binary += String.fromCharCode(bytes[i]);
+  }
+  return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=/g, '');
+};
+
+// Register biometric credential
+const registerBiometric = async (userId, userEmail, userName) => {
+  if (!isBiometricSupported()) throw new Error('Biometric not supported');
+  
+  const challenge = new Uint8Array(32);
+  crypto.getRandomValues(challenge);
+  
+  const publicKeyCredentialCreationOptions = {
+    challenge: challenge,
+    rp: {
+      name: 'OneTap',
+      id: window.location.hostname
+    },
+    user: {
+      id: new TextEncoder().encode(userId.toString()),
+      name: userEmail,
+      displayName: userName
+    },
+    pubKeyCredParams: [
+      { alg: -7, type: 'public-key' },   // ES256
+      { alg: -257, type: 'public-key' }  // RS256
+    ],
+    authenticatorSelection: {
+      authenticatorAttachment: 'platform',
+      userVerification: 'required',
+      residentKey: 'preferred'
+    },
+    timeout: 60000,
+    attestation: 'none'
+  };
+  
+  const credential = await navigator.credentials.create({
+    publicKey: publicKeyCredentialCreationOptions
+  });
+  
+  if (credential) {
+    const credentialId = arrayBufferToBase64(credential.rawId);
+    storeCredential(credentialId, userEmail);
+    return credentialId;
+  }
+  
+  throw new Error('Failed to create credential');
+};
+
+// Authenticate with biometric
+const authenticateWithBiometric = async () => {
+  const stored = getStoredCredential();
+  if (!stored) throw new Error('No stored credential');
+  
+  const challenge = new Uint8Array(32);
+  crypto.getRandomValues(challenge);
+  
+  const publicKeyCredentialRequestOptions = {
+    challenge: challenge,
+    allowCredentials: [{
+      id: base64ToArrayBuffer(stored.credentialId),
+      type: 'public-key',
+      transports: ['internal']
+    }],
+    userVerification: 'required',
+    timeout: 60000
+  };
+  
+  const assertion = await navigator.credentials.get({
+    publicKey: publicKeyCredentialRequestOptions
+  });
+  
+  if (assertion) {
+    return stored.email;
+  }
+  
+  throw new Error('Biometric authentication failed');
 };
 
 // Liquid Glass Styles
@@ -197,13 +343,32 @@ export default function Auth() {
   const [form, setForm] = useState({ firstName: '', lastName: '', email: '', phone: '', password: '', otp: '', newPassword: '' });
   const [emailVerified, setEmailVerified] = useState(false);
   const [deviceFingerprint, setDeviceFingerprint] = useState('');
-
+  
+  // Biometric state
+  const [biometricAvailable, setBiometricAvailable] = useState(false);
+  const [hasStoredCredential, setHasStoredCredential] = useState(false);
+  const [showBiometricPrompt, setShowBiometricPrompt] = useState(false);
+  const [pendingUser, setPendingUser] = useState(null);
   // Generate device fingerprint on mount
   useEffect(() => {
     getDeviceFingerprint().then(fp => {
       setDeviceFingerprint(fp);
       console.log('📱 Device fingerprint:', fp);
     });
+  }, []);
+
+  // Check biometric availability on mount
+  useEffect(() => {
+    const checkBiometric = async () => {
+      const available = await checkBiometricAvailable();
+      setBiometricAvailable(available);
+      
+      const stored = getStoredCredential();
+      setHasStoredCredential(!!stored);
+      
+      console.log('🔐 Biometric available:', available, 'Has credential:', !!stored);
+    };
+    checkBiometric();
   }, []);
 
   // Inject styles once
@@ -235,12 +400,79 @@ export default function Auth() {
       const { data } = await api.post('/auth/login', { email: form.email.trim(), password: form.password });
       localStorage.setItem('token', data.token);
       localStorage.setItem('user', JSON.stringify(data.user));
-      setUser(data.user);
-      navigate('/dashboard');
+      
+      // Check if we should show biometric prompt
+      const stored = getStoredCredential();
+      if (biometricAvailable && !stored) {
+        setPendingUser(data.user);
+        setShowBiometricPrompt(true);
+      } else {
+        setUser(data.user);
+        navigate('/dashboard');
+      }
     } catch (e) {
       setError(e.response?.data?.error || e.message || 'Login failed');
     }
     setLoading(false);
+  };
+
+  // Handle biometric login
+  const handleBiometricLogin = async () => {
+    setLoading(true);
+    setError('');
+    try {
+      const email = await authenticateWithBiometric();
+      
+      // Login with stored email (request special biometric token from server)
+      const { data } = await api.post('/auth/biometric-login', { email });
+      
+      localStorage.setItem('token', data.token);
+      localStorage.setItem('user', JSON.stringify(data.user));
+      setUser(data.user);
+      navigate('/dashboard');
+    } catch (e) {
+      console.error('Biometric login error:', e);
+      if (e.name === 'NotAllowedError') {
+        setError('Biometric authentication cancelled');
+      } else {
+        setError('Biometric login failed. Please use password.');
+        // Clear invalid credential
+        clearStoredCredential();
+        setHasStoredCredential(false);
+      }
+    }
+    setLoading(false);
+  };
+
+  // Enable biometric for this device
+  const handleEnableBiometric = async () => {
+    setLoading(true);
+    try {
+      await registerBiometric(
+        pendingUser.id, 
+        pendingUser.email, 
+        `${pendingUser.first_name} ${pendingUser.last_name}`
+      );
+      setSuccess('Biometric login enabled!');
+      setTimeout(() => {
+        setUser(pendingUser);
+        navigate('/dashboard');
+      }, 1000);
+    } catch (e) {
+      console.error('Biometric registration error:', e);
+      setError('Could not enable biometric. Continuing...');
+      setTimeout(() => {
+        setUser(pendingUser);
+        navigate('/dashboard');
+      }, 1500);
+    }
+    setLoading(false);
+  };
+
+  // Skip biometric setup
+  const handleSkipBiometric = () => {
+    setUser(pendingUser);
+    navigate('/dashboard');
   };
 
   // STEP 1: Send OTP to email
@@ -412,6 +644,69 @@ export default function Auth() {
   const errorStyle = { padding: 14, borderRadius: 14, background: 'rgba(239, 68, 68, 0.1)', border: '1px solid rgba(239, 68, 68, 0.3)', color: '#EF4444', marginBottom: 20, fontSize: 14 };
   const successStyle = { padding: 14, borderRadius: 14, background: 'rgba(16, 185, 129, 0.1)', border: '1px solid rgba(16, 185, 129, 0.3)', color: '#10B981', marginBottom: 20, fontSize: 14 };
 
+  // BIOMETRIC PROMPT MODAL (after successful login)
+  if (showBiometricPrompt && pendingUser) return (
+    <div style={{ minHeight: '100vh', background: C.bg, position: 'relative', overflow: 'hidden' }}>
+      <div className="liquid-orb liquid-orb-1" />
+      <div className="liquid-orb liquid-orb-2" />
+      <div style={{ minHeight: '100vh', padding: 24, position: 'relative', zIndex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+        <div style={{ maxWidth: 420, width: '100%' }}>
+          <div className="liquid-glass" style={{ padding: 32, borderRadius: 24, textAlign: 'center' }}>
+            <div style={{ width: 80, height: 80, borderRadius: '50%', background: 'linear-gradient(135deg, rgba(139,92,246,0.2), rgba(6,182,212,0.2))', display: 'flex', alignItems: 'center', justifyContent: 'center', margin: '0 auto 24px', border: '2px solid rgba(139,92,246,0.3)' }}>
+              <Fingerprint size={40} color="#8B5CF6" />
+            </div>
+            <h2 style={{ fontSize: 24, fontWeight: 700, color: C.text, marginBottom: 12 }}>Enable Biometric Login?</h2>
+            <p style={{ color: C.textSec, fontSize: 14, marginBottom: 8 }}>Use Face ID or Fingerprint to login faster next time.</p>
+            <p style={{ color: C.textMuted, fontSize: 12, marginBottom: 28 }}>You can change this later in Settings.</p>
+            
+            {error && <div style={errorStyle}>{error}</div>}
+            {success && <div style={successStyle}>{success}</div>}
+            
+            <button 
+              onClick={handleEnableBiometric} 
+              disabled={loading} 
+              style={{ 
+                width: '100%', 
+                padding: 16, 
+                borderRadius: 14, 
+                background: 'linear-gradient(135deg, #8B5CF6, #06B6D4)', 
+                border: 'none', 
+                color: '#fff', 
+                fontSize: 16, 
+                fontWeight: 600, 
+                cursor: 'pointer',
+                marginBottom: 12,
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                gap: 10
+              }}
+            >
+              <Fingerprint size={20} />
+              {loading ? 'Setting up...' : 'Enable Biometric'}
+            </button>
+            
+            <button 
+              onClick={handleSkipBiometric} 
+              style={{ 
+                width: '100%', 
+                padding: 14, 
+                borderRadius: 14, 
+                background: 'rgba(255,255,255,0.05)', 
+                border: '1px solid rgba(255,255,255,0.1)', 
+                color: C.textSec, 
+                fontSize: 14, 
+                cursor: 'pointer' 
+              }}
+            >
+              Skip for now
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+
   // LOGIN SCREEN
   if (screen === 'login') return (
     <div style={{ minHeight: '100vh', background: C.bg, position: 'relative', overflow: 'hidden' }}>
@@ -428,6 +723,43 @@ export default function Auth() {
             </div>
             {error && <div style={errorStyle}>{error}</div>}
             {success && <div style={successStyle}>{success}</div>}
+            
+            {/* Biometric Login Button - Show if user has stored credential */}
+            {biometricAvailable && hasStoredCredential && (
+              <button 
+                onClick={handleBiometricLogin} 
+                disabled={loading}
+                style={{ 
+                  width: '100%', 
+                  padding: 18, 
+                  borderRadius: 16, 
+                  background: 'linear-gradient(135deg, rgba(139,92,246,0.15), rgba(6,182,212,0.15))', 
+                  border: '2px solid rgba(139,92,246,0.3)', 
+                  color: '#fff', 
+                  fontSize: 16, 
+                  fontWeight: 600, 
+                  cursor: 'pointer',
+                  marginBottom: 24,
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  gap: 12
+                }}
+              >
+                <Fingerprint size={24} color="#8B5CF6" />
+                {loading ? 'Authenticating...' : 'Login with Biometrics'}
+              </button>
+            )}
+            
+            {/* Divider - only show if biometric available */}
+            {biometricAvailable && hasStoredCredential && (
+              <div style={{ display: 'flex', alignItems: 'center', gap: 16, marginBottom: 20 }}>
+                <div style={{ flex: 1, height: 1, background: 'rgba(255,255,255,0.1)' }} />
+                <span style={{ color: C.textMuted, fontSize: 12 }}>or use password</span>
+                <div style={{ flex: 1, height: 1, background: 'rgba(255,255,255,0.1)' }} />
+              </div>
+            )}
+            
             <div style={{ marginBottom: 20, position: 'relative' }}>
               <Mail size={18} color={C.textMuted} style={{ position: 'absolute', left: 16, top: '50%', transform: 'translateY(-50%)', zIndex: 1 }} />
               <input type="email" placeholder="Email" value={form.email} onChange={e => update('email', e.target.value)} onKeyDown={e => e.key === 'Enter' && handleLogin()} className="liquid-glass-input" style={{ ...inputStyle, paddingLeft: 48 }} />
