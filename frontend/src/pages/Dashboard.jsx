@@ -2,7 +2,7 @@ import { useState, useEffect, useRef } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
 import api from '../api';
 import { C, formatNaira, useUser, OneTapLogo } from '../App';
-import { Home, Clock, User, Phone, Wifi, Zap, Tv, Shield, Sparkles, Send, X, Plus, ChevronRight, Bell, Info, AlertTriangle, GraduationCap, Globe, Copy, Check, Eye, EyeOff, ArrowUpRight, ArrowDownLeft, CreditCard, Settings, Search, UserCheck, Loader, ArrowRight, BookOpen, Brain, RefreshCw } from 'lucide-react';
+import { Home, Clock, User, Phone, Wifi, Zap, Tv, Shield, Sparkles, Send, X, Plus, ChevronRight, Bell, Info, AlertTriangle, GraduationCap, Globe, Copy, Check, Eye, EyeOff, ArrowUpRight, ArrowDownLeft, CreditCard, Settings, Search, UserCheck, Loader, ArrowRight, BookOpen, Brain, RefreshCw, MessageCircle } from 'lucide-react';
 import { Gift } from 'lucide-react';
 
 const dashboardStyles = `
@@ -361,6 +361,155 @@ const TransferModal = ({ onClose, onSuccess }) => {
   );
 };
 
+// Support Chat Component
+const SupportChat = ({ onClose }) => {
+  const { user } = useUser();
+  const [messages, setMessages] = useState([]);
+  const [input, setInput] = useState('');
+  const [loading, setLoading] = useState(false);
+  const [sending, setSending] = useState(false);
+  const messagesEndRef = useRef(null);
+
+  useEffect(() => {
+    loadMessages();
+    markAsRead();
+  }, []);
+
+  useEffect(() => {
+    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+  }, [messages]);
+
+  const loadMessages = async () => {
+    setLoading(true);
+    try {
+      const res = await api.get('/support/messages');
+      setMessages(res.data.messages || []);
+    } catch (e) {
+      console.error('Load messages error:', e);
+    }
+    setLoading(false);
+  };
+
+  const markAsRead = async () => {
+    try {
+      await api.put('/support/read');
+    } catch (e) {
+      console.error('Mark read error:', e);
+    }
+  };
+
+  const sendMessage = async () => {
+    if (!input.trim() || sending) return;
+    
+    const msg = input.trim();
+    setInput('');
+    setSending(true);
+    
+    // Optimistically add message
+    setMessages(prev => [...prev, { id: Date.now(), sender: 'user', message: msg, created_at: new Date().toISOString() }]);
+    
+    try {
+      await api.post('/support/send', { message: msg });
+    } catch (e) {
+      console.error('Send message error:', e);
+    }
+    setSending(false);
+  };
+
+  return (
+    <div className="modal-overlay" onClick={onClose}>
+      <div className="modal-content" onClick={e => e.stopPropagation()} style={{ maxHeight: '85vh' }}>
+        {/* Header */}
+        <div style={{ padding: 20, borderBottom: '1px solid rgba(255,255,255,0.06)', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+            <div style={{ width: 44, height: 44, borderRadius: 14, background: 'linear-gradient(135deg, #10B981, #06B6D4)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+              <MessageCircle size={22} color="#fff" />
+            </div>
+            <div>
+              <h3 style={{ fontWeight: 700, fontSize: 16, color: '#fff' }}>Support</h3>
+              <span style={{ color: '#10B981', fontSize: 12 }}>● Online</span>
+            </div>
+          </div>
+          <button onClick={onClose} style={{ width: 36, height: 36, borderRadius: 10, background: 'rgba(255,255,255,0.05)', border: 'none', color: 'rgba(255,255,255,0.6)', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+            <X size={18} />
+          </button>
+        </div>
+
+        {/* Messages */}
+        <div style={{ flex: 1, overflowY: 'auto', padding: 16, minHeight: 300, maxHeight: 400 }}>
+          {loading ? (
+            <div style={{ textAlign: 'center', padding: 40, color: 'rgba(255,255,255,0.4)' }}>
+              <Loader size={24} style={{ animation: 'spin 1s linear infinite' }} />
+            </div>
+          ) : messages.length === 0 ? (
+            <div style={{ textAlign: 'center', padding: 40 }}>
+              <MessageCircle size={48} style={{ opacity: 0.2, marginBottom: 12 }} />
+              <p style={{ color: 'rgba(255,255,255,0.5)', fontSize: 14 }}>No messages yet</p>
+              <p style={{ color: 'rgba(255,255,255,0.3)', fontSize: 12, marginTop: 4 }}>Send us a message and we'll reply shortly</p>
+            </div>
+          ) : (
+            messages.map((msg, i) => (
+              <div key={msg.id || i} style={{ display: 'flex', justifyContent: msg.sender === 'user' ? 'flex-end' : 'flex-start', marginBottom: 12 }}>
+                <div style={{
+                  maxWidth: '80%',
+                  padding: '12px 16px',
+                  borderRadius: 16,
+                  fontSize: 14,
+                  lineHeight: 1.5,
+                  background: msg.sender === 'user' ? 'linear-gradient(135deg, #8B5CF6, #6366F1)' : 'rgba(255,255,255,0.08)',
+                  border: msg.sender === 'admin' ? '1px solid rgba(255,255,255,0.1)' : 'none',
+                  color: '#fff'
+                }}>
+                  {msg.message}
+                  <p style={{ fontSize: 10, opacity: 0.6, marginTop: 6 }}>
+                    {new Date(msg.created_at).toLocaleTimeString('en-NG', { hour: '2-digit', minute: '2-digit' })}
+                  </p>
+                </div>
+              </div>
+            ))
+          )}
+          <div ref={messagesEndRef} />
+        </div>
+
+        {/* Input */}
+        <div style={{ padding: 16, borderTop: '1px solid rgba(255,255,255,0.06)', display: 'flex', gap: 12 }}>
+          <input
+            value={input}
+            onChange={e => setInput(e.target.value)}
+            onKeyDown={e => e.key === 'Enter' && sendMessage()}
+            placeholder="Type your message..."
+            disabled={sending}
+            style={{
+              flex: 1,
+              padding: 14,
+              borderRadius: 12,
+              background: 'rgba(255,255,255,0.05)',
+              border: '1px solid rgba(255,255,255,0.08)',
+              color: '#fff',
+              fontSize: 14,
+              outline: 'none'
+            }}
+          />
+          <button
+            onClick={sendMessage}
+            disabled={!input.trim() || sending}
+            style={{
+              padding: '0 18px',
+              borderRadius: 12,
+              background: input.trim() && !sending ? 'linear-gradient(135deg, #10B981, #06B6D4)' : 'rgba(255,255,255,0.05)',
+              border: 'none',
+              color: input.trim() && !sending ? '#fff' : 'rgba(255,255,255,0.3)',
+              cursor: 'pointer'
+            }}
+          >
+            <Send size={18} />
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+};
+
 // AI Chat Component - UPDATED with full action execution
 const AIChat = ({ onClose }) => {
   const { user, refreshUser } = useUser();
@@ -655,10 +804,13 @@ export default function Dashboard() {
   const [showBalance, setShowBalance] = useState(true);
   const [copiedAccount, setCopiedAccount] = useState(false);
   const [showTransfer, setShowTransfer] = useState(false);
+  const [showSupport, setShowSupport] = useState(false);
+  const [unreadSupport, setUnreadSupport] = useState(0);
 
   useEffect(() => {
     injectStyles();
     loadData();
+    loadUnreadCount();
   }, []);
 
   useEffect(() => {
@@ -667,6 +819,15 @@ export default function Dashboard() {
       api.get('/wallet/transactions').then(r => setTxs(r.data.transactions || []));
     }
   }, [user?.balance]);
+
+  const loadUnreadCount = async () => {
+    try {
+      const res = await api.get('/support/unread');
+      setUnreadSupport(res.data.count || 0);
+    } catch (e) {
+      console.error('Load unread error:', e);
+    }
+  };
 
   const loadData = async () => {
     try {
@@ -862,8 +1023,53 @@ export default function Dashboard() {
       </div>
 
       <BottomNav active="dashboard" onAIClick={() => setShowAI(true)} />
+      
+      {/* Floating Support Button */}
+      <button
+        onClick={() => { setShowSupport(true); setUnreadSupport(0); }}
+        style={{
+          position: 'fixed',
+          bottom: 90,
+          right: 20,
+          width: 56,
+          height: 56,
+          borderRadius: '50%',
+          background: 'linear-gradient(135deg, #10B981, #06B6D4)',
+          border: 'none',
+          boxShadow: '0 4px 20px rgba(16, 185, 129, 0.4)',
+          cursor: 'pointer',
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+          zIndex: 100
+        }}
+      >
+        <MessageCircle size={24} color="#fff" />
+        {unreadSupport > 0 && (
+          <span style={{
+            position: 'absolute',
+            top: -4,
+            right: -4,
+            width: 22,
+            height: 22,
+            borderRadius: '50%',
+            background: '#EF4444',
+            color: '#fff',
+            fontSize: 11,
+            fontWeight: 700,
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            border: '2px solid #0F0F1A'
+          }}>
+            {unreadSupport > 9 ? '9+' : unreadSupport}
+          </span>
+        )}
+      </button>
+
       {showAI && <AIChat onClose={() => setShowAI(false)} />}
       {showTransfer && <TransferModal onClose={() => setShowTransfer(false)} onSuccess={loadData} />}
+      {showSupport && <SupportChat onClose={() => { setShowSupport(false); loadUnreadCount(); }} />}
     </div>
   );
 }

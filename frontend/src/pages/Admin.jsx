@@ -1,5 +1,6 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { C, formatNaira } from '../App';
+import { MessageCircle, Send, ArrowLeft, X, Loader, User, Trash2 } from 'lucide-react';
 
 export default function Admin() {
   // Auth state
@@ -95,6 +96,18 @@ export default function Admin() {
   });
   const [manualRate, setManualRate] = useState('');
   const [refreshingRates, setRefreshingRates] = useState(false);
+
+  // Support messages state
+  const [conversations, setConversations] = useState([]);
+  const [selectedConvo, setSelectedConvo] = useState(null);
+  const [convoMessages, setConvoMessages] = useState([]);
+  const [convoUser, setConvoUser] = useState(null);
+  const [replyInput, setReplyInput] = useState('');
+  const [loadingConvos, setLoadingConvos] = useState(false);
+  const [loadingMessages, setLoadingMessages] = useState(false);
+  const [sendingReply, setSendingReply] = useState(false);
+  const [unreadSupportCount, setUnreadSupportCount] = useState(0);
+  const messagesEndRef = useRef(null);
 
   // Get category icon
   const getCategoryIcon = (category) => {
@@ -248,6 +261,99 @@ export default function Admin() {
 
     } catch (e) { console.error(e); }
     setLoading(false);
+  };
+
+  // SUPPORT MESSAGES FUNCTIONS
+  const loadConversations = async () => {
+    setLoadingConvos(true);
+    try {
+      const r = await fetch('/api/admin/support/conversations', { headers: { 'x-admin-key': adminKey } });
+      const data = await r.json();
+      if (data.conversations) setConversations(data.conversations);
+    } catch (e) { console.error('Load conversations error:', e); }
+    setLoadingConvos(false);
+  };
+
+  const loadUnreadSupportCount = async () => {
+    try {
+      const r = await fetch('/api/admin/support/unread', { headers: { 'x-admin-key': adminKey } });
+      const data = await r.json();
+      if (data.count !== undefined) setUnreadSupportCount(data.count);
+    } catch (e) { console.error('Load unread count error:', e); }
+  };
+
+  const openConversation = async (userId) => {
+    setLoadingMessages(true);
+    setSelectedConvo(userId);
+    setConvoMessages([]);
+    setConvoUser(null);
+    try {
+      const r = await fetch(`/api/admin/support/messages/${userId}`, { headers: { 'x-admin-key': adminKey } });
+      const data = await r.json();
+      setConvoMessages(data.messages || []);
+      setConvoUser(data.user || null);
+      // Refresh conversations to update unread counts
+      loadConversations();
+      loadUnreadSupportCount();
+    } catch (e) { 
+      console.error('Load messages error:', e);
+      // If user doesn't have messages yet, try to get user info from users list
+      const user = users.find(u => u.id === userId);
+      if (user) {
+        setConvoUser({
+          id: user.id,
+          first_name: user.first_name,
+          last_name: user.last_name,
+          email: user.email,
+          phone: user.phone
+        });
+      }
+    }
+    setLoadingMessages(false);
+  };
+
+  const sendReply = async () => {
+    if (!replyInput.trim() || sendingReply) return;
+    setSendingReply(true);
+    try {
+      const r = await fetch('/api/admin/support/send', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-admin-key': adminKey },
+        body: JSON.stringify({ userId: selectedConvo, message: replyInput.trim() })
+      });
+      const data = await r.json();
+      if (data.success) {
+        setConvoMessages(prev => [...prev, data.message]);
+        setReplyInput('');
+        // Refresh conversations list to show new conversation if it's the first message
+        loadConversations();
+        setTimeout(() => messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' }), 100);
+      }
+    } catch (e) { console.error('Send reply error:', e); }
+    setSendingReply(false);
+  };
+
+  const clearConversation = async () => {
+    if (!selectedConvo) return;
+    if (!confirm('Delete all messages in this conversation? This cannot be undone.')) return;
+    try {
+      const r = await fetch(`/api/admin/support/conversation/${selectedConvo}`, {
+        method: 'DELETE',
+        headers: { 'x-admin-key': adminKey }
+      });
+      const data = await r.json();
+      if (data.success) {
+        setConvoMessages([]);
+        loadConversations();
+      }
+    } catch (e) { console.error('Clear conversation error:', e); }
+  };
+
+  const closeConversation = () => {
+    setSelectedConvo(null);
+    setConvoMessages([]);
+    setConvoUser(null);
+    setReplyInput('');
   };
 
   // GET USER DETAILS
@@ -511,6 +617,29 @@ export default function Admin() {
     } 
   }, [search, tab]);
 
+  // Load conversations when messages tab is selected
+  useEffect(() => {
+    if (loggedIn && adminKey && tab === 'messages') {
+      loadConversations();
+    }
+  }, [tab, loggedIn, adminKey]);
+
+  // Load unread count periodically
+  useEffect(() => {
+    if (loggedIn && adminKey) {
+      loadUnreadSupportCount();
+      const interval = setInterval(loadUnreadSupportCount, 30000); // Every 30 seconds
+      return () => clearInterval(interval);
+    }
+  }, [loggedIn, adminKey]);
+
+  // Scroll to bottom of messages
+  useEffect(() => {
+    if (selectedConvo && convoMessages.length > 0) {
+      messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+    }
+  }, [convoMessages]);
+
   // LOGIN SCREEN
   if (!loggedIn) {
     return (
@@ -533,6 +662,7 @@ export default function Admin() {
     { id: 'overview', name: '📊 Overview' },
     { id: 'users', name: '👥 Users' },
     { id: 'transactions', name: '💳 Transactions' },
+    { id: 'messages', name: `💬 Messages${unreadSupportCount > 0 ? ` (${unreadSupportCount})` : ''}` },
     { id: 'logs', name: '📋 Logs' },
     { id: 'marketing', name: '📧 Marketing' },
     { id: 'announcements', name: '📢 Announcements' },
@@ -731,6 +861,12 @@ export default function Admin() {
                         💰 Credit
                       </button>
                       <button 
+                        onClick={(e) => { e.stopPropagation(); setTab('messages'); setTimeout(() => openConversation(u.id), 100); }} 
+                        style={{ flex: 1, padding: '8px', borderRadius: 8, background: 'rgba(6,182,212,0.1)', border: 'none', color: '#06B6D4', fontSize: 11, fontWeight: 600, cursor: 'pointer' }}
+                      >
+                        💬 Message
+                      </button>
+                      <button 
                         onClick={(e) => { e.stopPropagation(); toggleStatus(u.id, u.status === 'active' ? 'blocked' : 'active'); }} 
                         style={{ flex: 1, padding: '8px', borderRadius: 8, background: u.status === 'active' ? 'rgba(239,68,68,0.1)' : 'rgba(16,185,129,0.1)', border: 'none', color: u.status === 'active' ? '#ef4444' : '#10b981', fontSize: 11, fontWeight: 600, cursor: 'pointer' }}
                       >
@@ -794,6 +930,246 @@ export default function Admin() {
                   </div>
                 )) : <p style={{ padding: 30, textAlign: 'center', color: C.textMuted }}>No transactions</p>}
               </div>
+            </div>
+          )}
+
+          {/* MESSAGES - WhatsApp Style */}
+          {tab === 'messages' && (
+            <div style={{ height: 'calc(100vh - 140px)', background: '#111B21', borderRadius: 12, overflow: 'hidden' }}>
+              
+              {!selectedConvo ? (
+                /* Conversations List View */
+                <div style={{ height: '100%', display: 'flex', flexDirection: 'column' }}>
+                  {/* Header */}
+                  <div style={{ padding: '16px 20px', background: '#1F2C34', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                    <h3 style={{ color: '#E9EDEF', fontSize: 20, fontWeight: 600, margin: 0 }}>Chats</h3>
+                    {unreadSupportCount > 0 && (
+                      <span style={{ background: '#00A884', color: '#fff', fontSize: 12, fontWeight: 600, padding: '4px 10px', borderRadius: 12 }}>
+                        {unreadSupportCount} new
+                      </span>
+                    )}
+                  </div>
+                  
+                  {/* Conversation List */}
+                  <div style={{ flex: 1, overflowY: 'auto' }}>
+                    {loadingConvos ? (
+                      <div style={{ padding: 60, textAlign: 'center', color: '#8696A0' }}>
+                        <Loader size={24} style={{ animation: 'spin 1s linear infinite' }} />
+                      </div>
+                    ) : conversations.length === 0 ? (
+                      <div style={{ padding: '80px 20px', textAlign: 'center' }}>
+                        <MessageCircle size={48} style={{ opacity: 0.3, marginBottom: 16, color: '#8696A0' }} />
+                        <p style={{ color: '#8696A0', fontSize: 15 }}>No messages yet</p>
+                        <p style={{ color: '#667781', fontSize: 13, marginTop: 4 }}>Messages from users will appear here</p>
+                      </div>
+                    ) : (
+                      conversations.map(convo => (
+                        <div 
+                          key={convo.user_id} 
+                          onClick={() => openConversation(convo.user_id)}
+                          style={{ 
+                            padding: '12px 16px', 
+                            cursor: 'pointer',
+                            display: 'flex',
+                            alignItems: 'center',
+                            gap: 14,
+                            borderBottom: '1px solid #222D34',
+                            transition: 'background 0.15s'
+                          }}
+                          onMouseOver={e => e.currentTarget.style.background = '#1F2C34'}
+                          onMouseOut={e => e.currentTarget.style.background = 'transparent'}
+                        >
+                          {/* Avatar */}
+                          <div style={{ 
+                            width: 50, 
+                            height: 50, 
+                            borderRadius: '50%', 
+                            background: '#00A884',
+                            display: 'flex', 
+                            alignItems: 'center', 
+                            justifyContent: 'center',
+                            color: '#fff',
+                            fontSize: 18,
+                            fontWeight: 500,
+                            flexShrink: 0
+                          }}>
+                            {convo.first_name?.[0]}{convo.last_name?.[0]}
+                          </div>
+                          
+                          {/* Content */}
+                          <div style={{ flex: 1, minWidth: 0 }}>
+                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
+                              <p style={{ color: '#E9EDEF', fontSize: 16, fontWeight: 400, margin: 0 }}>
+                                {convo.first_name} {convo.last_name}
+                              </p>
+                              <span style={{ color: convo.unread_count > 0 ? '#00A884' : '#8696A0', fontSize: 12 }}>
+                                {convo.last_message_time ? new Date(convo.last_message_time).toLocaleTimeString('en-NG', { hour: '2-digit', minute: '2-digit' }) : ''}
+                              </span>
+                            </div>
+                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                              <p style={{ color: '#8696A0', fontSize: 14, margin: 0, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', maxWidth: '85%' }}>
+                                {convo.last_message?.slice(0, 45)}{convo.last_message?.length > 45 ? '...' : ''}
+                              </p>
+                              {convo.unread_count > 0 && (
+                                <span style={{ 
+                                  minWidth: 20,
+                                  height: 20,
+                                  borderRadius: '50%', 
+                                  background: '#00A884',
+                                  color: '#111B21',
+                                  fontSize: 11,
+                                  fontWeight: 600,
+                                  display: 'flex',
+                                  alignItems: 'center',
+                                  justifyContent: 'center',
+                                  padding: '0 5px'
+                                }}>
+                                  {convo.unread_count}
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                        </div>
+                      ))
+                    )}
+                  </div>
+                </div>
+              ) : (
+                /* Chat View */
+                <div style={{ height: '100%', display: 'flex', flexDirection: 'column', background: '#0B141A' }}>
+                  {/* Chat Header */}
+                  <div style={{ padding: '10px 16px', background: '#1F2C34', display: 'flex', alignItems: 'center', gap: 12 }}>
+                    <button 
+                      onClick={closeConversation}
+                      style={{ background: 'none', border: 'none', color: '#8696A0', cursor: 'pointer', padding: 4, display: 'flex', alignItems: 'center' }}
+                    >
+                      <ArrowLeft size={22} />
+                    </button>
+                    <div style={{ 
+                      width: 40, 
+                      height: 40, 
+                      borderRadius: '50%', 
+                      background: '#00A884',
+                      display: 'flex', 
+                      alignItems: 'center', 
+                      justifyContent: 'center',
+                      color: '#fff',
+                      fontSize: 14,
+                      fontWeight: 500
+                    }}>
+                      {convoUser?.first_name?.[0]}{convoUser?.last_name?.[0]}
+                    </div>
+                    <div style={{ flex: 1 }}>
+                      <p style={{ color: '#E9EDEF', fontSize: 16, fontWeight: 400, margin: 0 }}>
+                        {convoUser?.first_name} {convoUser?.last_name}
+                      </p>
+                      <p style={{ color: '#8696A0', fontSize: 12, margin: 0 }}>{convoUser?.email}</p>
+                    </div>
+                    {convoMessages.length > 0 && (
+                      <button
+                        onClick={clearConversation}
+                        style={{
+                          padding: 8,
+                          borderRadius: 8,
+                          background: 'transparent',
+                          border: 'none',
+                          color: '#8696A0',
+                          cursor: 'pointer'
+                        }}
+                      >
+                        <Trash2 size={18} />
+                      </button>
+                    )}
+                  </div>
+
+                  {/* Messages Area - WhatsApp wallpaper style */}
+                  <div style={{ 
+                    flex: 1, 
+                    overflowY: 'auto', 
+                    padding: '16px 60px',
+                    background: '#0B141A',
+                    backgroundImage: 'url("data:image/svg+xml,%3Csvg width=\'60\' height=\'60\' viewBox=\'0 0 60 60\' xmlns=\'http://www.w3.org/2000/svg\'%3E%3Cg fill=\'none\' fill-rule=\'evenodd\'%3E%3Cg fill=\'%23182229\' fill-opacity=\'0.4\'%3E%3Cpath d=\'M36 34v-4h-2v4h-4v2h4v4h2v-4h4v-2h-4zm0-30V0h-2v4h-4v2h4v4h2V6h4V4h-4zM6 34v-4H4v4H0v2h4v4h2v-4h4v-2H6zM6 4V0H4v4H0v2h4v4h2V6h4V4H6z\'/%3E%3C/g%3E%3C/g%3E%3C/svg%3E")'
+                  }}>
+                    {loadingMessages ? (
+                      <div style={{ textAlign: 'center', padding: 60, color: '#8696A0' }}>
+                        <Loader size={24} style={{ animation: 'spin 1s linear infinite' }} />
+                      </div>
+                    ) : convoMessages.length === 0 ? (
+                      <div style={{ textAlign: 'center', padding: 60 }}>
+                        <p style={{ color: '#8696A0', fontSize: 14, background: '#1F2C34', padding: '8px 16px', borderRadius: 8, display: 'inline-block' }}>
+                          Send a message to start the conversation
+                        </p>
+                      </div>
+                    ) : (
+                      convoMessages.map((msg, i) => (
+                        <div key={msg.id || i} style={{ display: 'flex', justifyContent: msg.sender === 'admin' ? 'flex-end' : 'flex-start', marginBottom: 4 }}>
+                          <div style={{
+                            maxWidth: '65%',
+                            padding: '8px 12px',
+                            borderRadius: msg.sender === 'admin' ? '8px 8px 0 8px' : '8px 8px 8px 0',
+                            fontSize: 14,
+                            lineHeight: 1.4,
+                            background: msg.sender === 'admin' ? '#005C4B' : '#1F2C34',
+                            color: '#E9EDEF',
+                            position: 'relative'
+                          }}>
+                            <p style={{ margin: 0, paddingRight: 50 }}>{msg.message}</p>
+                            <span style={{ 
+                              position: 'absolute', 
+                              right: 8, 
+                              bottom: 6, 
+                              fontSize: 11, 
+                              color: '#8696A0' 
+                            }}>
+                              {new Date(msg.created_at).toLocaleTimeString('en-NG', { hour: '2-digit', minute: '2-digit' })}
+                            </span>
+                          </div>
+                        </div>
+                      ))
+                    )}
+                    <div ref={messagesEndRef} />
+                  </div>
+
+                  {/* Input Area */}
+                  <div style={{ padding: '10px 16px', background: '#1F2C34', display: 'flex', gap: 10, alignItems: 'center' }}>
+                    <input
+                      value={replyInput}
+                      onChange={e => setReplyInput(e.target.value)}
+                      onKeyDown={e => e.key === 'Enter' && !e.shiftKey && sendReply()}
+                      placeholder="Type a message"
+                      disabled={sendingReply}
+                      style={{
+                        flex: 1,
+                        padding: '10px 16px',
+                        borderRadius: 8,
+                        background: '#2A3942',
+                        border: 'none',
+                        color: '#E9EDEF',
+                        fontSize: 15,
+                        outline: 'none'
+                      }}
+                    />
+                    <button
+                      onClick={sendReply}
+                      disabled={!replyInput.trim() || sendingReply}
+                      style={{
+                        width: 42,
+                        height: 42,
+                        borderRadius: '50%',
+                        background: replyInput.trim() && !sendingReply ? '#00A884' : '#2A3942',
+                        border: 'none',
+                        color: replyInput.trim() && !sendingReply ? '#fff' : '#8696A0',
+                        cursor: replyInput.trim() && !sendingReply ? 'pointer' : 'not-allowed',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center'
+                      }}
+                    >
+                      {sendingReply ? <Loader size={18} style={{ animation: 'spin 1s linear infinite' }} /> : <Send size={18} />}
+                    </button>
+                  </div>
+                </div>
+              )}
             </div>
           )}
 
