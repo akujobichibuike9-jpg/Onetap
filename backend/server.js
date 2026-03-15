@@ -339,6 +339,18 @@ async function initDB() {
         created_at TIMESTAMP DEFAULT NOW()
       )
     `);
+
+    // Support Messages Table
+    await c.query(`
+      CREATE TABLE IF NOT EXISTS support_messages (
+        id SERIAL PRIMARY KEY,
+        user_id INTEGER REFERENCES users(id),
+        sender VARCHAR(10) DEFAULT 'user',
+        message TEXT NOT NULL,
+        is_read BOOLEAN DEFAULT FALSE,
+        created_at TIMESTAMP DEFAULT NOW()
+      )
+    `);
     
     console.log('✅ Database: Ready');
   } catch (e) {
@@ -5885,6 +5897,208 @@ app.get('/api/admin/marketing/stats', adminAuth, async (req, res) => {
   } catch (e) {
     console.error('Marketing stats error:', e);
     res.status(500).json({ error: 'Failed to get stats' });
+  }
+});
+
+// ===========================================
+// SUPPORT MESSAGES
+// ===========================================
+
+// User: Send a support message
+app.post('/api/support/send', auth, async (req, res) => {
+  try {
+    const { message } = req.body;
+    const userId = req.user.id;
+    
+    if (!message || !message.trim()) {
+      return res.status(400).json({ error: 'Message is required' });
+    }
+    
+    const result = await pool.query(
+      `INSERT INTO support_messages (user_id, sender, message) VALUES ($1, 'user', $2) RETURNING *`,
+      [userId, message.trim()]
+    );
+    
+    console.log(`💬 Support message from user ${userId}: ${message.slice(0, 50)}...`);
+    
+    res.json({ success: true, message: result.rows[0] });
+  } catch (e) {
+    console.error('Send support message error:', e);
+    res.status(500).json({ error: 'Failed to send message' });
+  }
+});
+
+// User: Get their messages
+app.get('/api/support/messages', auth, async (req, res) => {
+  try {
+    const userId = req.user.id;
+    
+    const result = await pool.query(
+      `SELECT * FROM support_messages WHERE user_id = $1 ORDER BY created_at ASC`,
+      [userId]
+    );
+    
+    res.json({ success: true, messages: result.rows });
+  } catch (e) {
+    console.error('Get support messages error:', e);
+    res.status(500).json({ error: 'Failed to get messages' });
+  }
+});
+
+// User: Get unread count
+app.get('/api/support/unread', auth, async (req, res) => {
+  try {
+    const userId = req.user.id;
+    
+    const result = await pool.query(
+      `SELECT COUNT(*) as count FROM support_messages WHERE user_id = $1 AND sender = 'admin' AND is_read = FALSE`,
+      [userId]
+    );
+    
+    res.json({ success: true, count: parseInt(result.rows[0].count) });
+  } catch (e) {
+    console.error('Get unread count error:', e);
+    res.status(500).json({ error: 'Failed to get unread count' });
+  }
+});
+
+// User: Mark messages as read
+app.put('/api/support/read', auth, async (req, res) => {
+  try {
+    const userId = req.user.id;
+    
+    await pool.query(
+      `UPDATE support_messages SET is_read = TRUE WHERE user_id = $1 AND sender = 'admin'`,
+      [userId]
+    );
+    
+    res.json({ success: true });
+  } catch (e) {
+    console.error('Mark read error:', e);
+    res.status(500).json({ error: 'Failed to mark as read' });
+  }
+});
+
+// Admin: Get all conversations (grouped by user)
+app.get('/api/admin/support/conversations', adminAuth, async (req, res) => {
+  try {
+    const result = await pool.query(`
+      SELECT 
+        u.id as user_id,
+        u.first_name,
+        u.last_name,
+        u.email,
+        u.phone,
+        (SELECT COUNT(*) FROM support_messages WHERE user_id = u.id AND sender = 'user' AND is_read = FALSE) as unread_count,
+        (SELECT message FROM support_messages WHERE user_id = u.id ORDER BY created_at DESC LIMIT 1) as last_message,
+        (SELECT created_at FROM support_messages WHERE user_id = u.id ORDER BY created_at DESC LIMIT 1) as last_message_time,
+        (SELECT COUNT(*) FROM support_messages WHERE user_id = u.id) as total_messages
+      FROM users u
+      WHERE u.id IN (SELECT DISTINCT user_id FROM support_messages)
+      ORDER BY last_message_time DESC
+    `);
+    
+    res.json({ success: true, conversations: result.rows });
+  } catch (e) {
+    console.error('Get conversations error:', e);
+    res.status(500).json({ error: 'Failed to get conversations' });
+  }
+});
+
+// Admin: Get messages for a specific user
+app.get('/api/admin/support/messages/:userId', adminAuth, async (req, res) => {
+  try {
+    const { userId } = req.params;
+    
+    // Get user info
+    const userResult = await pool.query(
+      `SELECT id, first_name, last_name, email, phone FROM users WHERE id = $1`,
+      [userId]
+    );
+    
+    if (userResult.rows.length === 0) {
+      return res.status(404).json({ error: 'User not found' });
+    }
+    
+    // Get messages
+    const messagesResult = await pool.query(
+      `SELECT * FROM support_messages WHERE user_id = $1 ORDER BY created_at ASC`,
+      [userId]
+    );
+    
+    // Mark user messages as read by admin
+    await pool.query(
+      `UPDATE support_messages SET is_read = TRUE WHERE user_id = $1 AND sender = 'user'`,
+      [userId]
+    );
+    
+    res.json({ 
+      success: true, 
+      user: userResult.rows[0],
+      messages: messagesResult.rows 
+    });
+  } catch (e) {
+    console.error('Get user messages error:', e);
+    res.status(500).json({ error: 'Failed to get messages' });
+  }
+});
+
+// Admin: Send message to user
+app.post('/api/admin/support/send', adminAuth, async (req, res) => {
+  try {
+    const { userId, message } = req.body;
+    
+    if (!userId || !message || !message.trim()) {
+      return res.status(400).json({ error: 'User ID and message are required' });
+    }
+    
+    // Verify user exists
+    const userCheck = await pool.query('SELECT id FROM users WHERE id = $1', [userId]);
+    if (userCheck.rows.length === 0) {
+      return res.status(404).json({ error: 'User not found' });
+    }
+    
+    const result = await pool.query(
+      `INSERT INTO support_messages (user_id, sender, message) VALUES ($1, 'admin', $2) RETURNING *`,
+      [userId, message.trim()]
+    );
+    
+    console.log(`💬 Admin message to user ${userId}: ${message.slice(0, 50)}...`);
+    
+    res.json({ success: true, message: result.rows[0] });
+  } catch (e) {
+    console.error('Admin send message error:', e);
+    res.status(500).json({ error: 'Failed to send message' });
+  }
+});
+
+// Admin: Get total unread count
+app.get('/api/admin/support/unread', adminAuth, async (req, res) => {
+  try {
+    const result = await pool.query(
+      `SELECT COUNT(*) as count FROM support_messages WHERE sender = 'user' AND is_read = FALSE`
+    );
+    
+    res.json({ success: true, count: parseInt(result.rows[0].count) });
+  } catch (e) {
+    console.error('Admin unread count error:', e);
+    res.status(500).json({ error: 'Failed to get unread count' });
+  }
+});
+
+// Admin: Delete conversation (all messages for a user)
+app.delete('/api/admin/support/conversation/:userId', adminAuth, async (req, res) => {
+  try {
+    const { userId } = req.params;
+    
+    await pool.query('DELETE FROM support_messages WHERE user_id = $1', [userId]);
+    
+    console.log(`🗑️ Cleared conversation for user ${userId}`);
+    
+    res.json({ success: true });
+  } catch (e) {
+    console.error('Delete conversation error:', e);
+    res.status(500).json({ error: 'Failed to delete conversation' });
   }
 });
 
