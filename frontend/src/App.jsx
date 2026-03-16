@@ -10,7 +10,7 @@ const Airtime = lazy(() => import('./pages/Airtime'));
 const Data = lazy(() => import('./pages/Data'));
 const Electricity = lazy(() => import('./pages/Electricity'));
 const Cable = lazy(() => import('./pages/Cable'));
-const Transactions = lazy(() => import('./pages/Transactions'));
+const Transactions = lazy(() => import('./pages/History'));
 const Profile = lazy(() => import('./pages/Profile'));
 const Settings = lazy(() => import('./pages/Settings'));
 const Wallet = lazy(() => import('./pages/Wallet'));
