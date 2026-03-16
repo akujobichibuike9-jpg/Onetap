@@ -18,6 +18,7 @@ const app = express();
 const PORT = process.env.PORT || 5000;
 const JWT_SECRET = process.env.JWT_SECRET || 'onetap-secret-key-2026';
 const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || 'admin123';
+const SUB_ADMIN_PASSWORD = process.env.SUB_ADMIN_PASSWORD || 'support123';
 const DATABASE_URL = process.env.DATABASE_URL;
 const SUPABASE_URL = process.env.SUPABASE_URL;
 const SUPABASE_KEY = process.env.SUPABASE_ANON_KEY || process.env.SUPABASE_SERVICE_KEY;
@@ -1275,6 +1276,16 @@ const adminAuth = (req, res, next) => {
   if (!key || key !== ADMIN_PASSWORD) {
     return res.status(401).json({ error: 'Unauthorized' });
   }
+  next();
+};
+
+// Sub-admin can access limited endpoints (also allows full admin)
+const subAdminAuth = (req, res, next) => {
+  const key = req.headers['x-admin-key'];
+  if (!key || (key !== ADMIN_PASSWORD && key !== SUB_ADMIN_PASSWORD)) {
+    return res.status(401).json({ error: 'Unauthorized' });
+  }
+  req.isFullAdmin = key === ADMIN_PASSWORD;
   next();
 };
 
@@ -6099,6 +6110,183 @@ app.delete('/api/admin/support/conversation/:userId', adminAuth, async (req, res
   } catch (e) {
     console.error('Delete conversation error:', e);
     res.status(500).json({ error: 'Failed to delete conversation' });
+  }
+});
+
+// ===========================================
+// SUB-ADMIN ENDPOINTS (Limited Access)
+// ===========================================
+
+// Sub-admin: Login verification
+app.post('/api/subadmin/login', (req, res) => {
+  const { password } = req.body;
+  if (password === SUB_ADMIN_PASSWORD) {
+    res.json({ success: true, key: SUB_ADMIN_PASSWORD });
+  } else if (password === ADMIN_PASSWORD) {
+    // If full admin logs into sub-admin panel, redirect them
+    res.json({ success: true, key: SUB_ADMIN_PASSWORD, isFullAdmin: true });
+  } else {
+    res.status(401).json({ error: 'Invalid password' });
+  }
+});
+
+// Sub-admin: Get users (view only - no balance shown in detail)
+app.get('/api/subadmin/users', subAdminAuth, async (req, res) => {
+  try {
+    const { search } = req.query;
+    let query = 'SELECT id, first_name, last_name, email, phone, status, created_at FROM users WHERE 1=1';
+    const params = [];
+    
+    if (search) {
+      params.push(`%${search}%`);
+      query += ` AND (first_name ILIKE $1 OR last_name ILIKE $1 OR email ILIKE $1 OR phone ILIKE $1)`;
+    }
+    
+    query += ' ORDER BY created_at DESC LIMIT 200';
+    
+    const result = await pool.query(query, params);
+    res.json({ users: result.rows });
+  } catch (e) {
+    console.error('Sub-admin users error:', e);
+    res.status(500).json({ error: 'Failed to fetch users' });
+  }
+});
+
+// Sub-admin: Get transactions (view only)
+app.get('/api/subadmin/transactions', subAdminAuth, async (_, res) => {
+  try {
+    const result = await pool.query(`
+      SELECT t.*, u.email, u.first_name, u.last_name 
+      FROM transactions t 
+      LEFT JOIN users u ON t.user_id = u.id 
+      ORDER BY t.created_at DESC 
+      LIMIT 500
+    `);
+    res.json({ transactions: result.rows });
+  } catch (e) {
+    console.error('Sub-admin transactions error:', e);
+    res.status(500).json({ error: 'Failed to fetch transactions' });
+  }
+});
+
+// Sub-admin: Get logs (view only)
+app.get('/api/subadmin/logs', subAdminAuth, async (_, res) => {
+  try {
+    const result = await pool.query(`
+      SELECT l.*, u.email 
+      FROM activity_logs l 
+      LEFT JOIN users u ON l.user_id = u.id 
+      ORDER BY l.created_at DESC 
+      LIMIT 300
+    `);
+    res.json({ logs: result.rows });
+  } catch (e) {
+    console.error('Sub-admin logs error:', e);
+    res.status(500).json({ error: 'Failed to fetch logs' });
+  }
+});
+
+// Sub-admin: Support - Get conversations
+app.get('/api/subadmin/support/conversations', subAdminAuth, async (req, res) => {
+  try {
+    const result = await pool.query(`
+      SELECT 
+        u.id as user_id,
+        u.first_name,
+        u.last_name,
+        u.email,
+        u.phone,
+        (SELECT COUNT(*) FROM support_messages WHERE user_id = u.id AND sender = 'user' AND is_read = FALSE) as unread_count,
+        (SELECT message FROM support_messages WHERE user_id = u.id ORDER BY created_at DESC LIMIT 1) as last_message,
+        (SELECT created_at FROM support_messages WHERE user_id = u.id ORDER BY created_at DESC LIMIT 1) as last_message_time,
+        (SELECT COUNT(*) FROM support_messages WHERE user_id = u.id) as total_messages
+      FROM users u
+      WHERE u.id IN (SELECT DISTINCT user_id FROM support_messages)
+      ORDER BY last_message_time DESC
+    `);
+    
+    res.json({ success: true, conversations: result.rows });
+  } catch (e) {
+    console.error('Sub-admin conversations error:', e);
+    res.status(500).json({ error: 'Failed to get conversations' });
+  }
+});
+
+// Sub-admin: Support - Get messages for user
+app.get('/api/subadmin/support/messages/:userId', subAdminAuth, async (req, res) => {
+  try {
+    const { userId } = req.params;
+    
+    const userResult = await pool.query(
+      'SELECT id, first_name, last_name, email, phone FROM users WHERE id = $1',
+      [userId]
+    );
+    
+    if (userResult.rows.length === 0) {
+      return res.status(404).json({ error: 'User not found' });
+    }
+    
+    const messagesResult = await pool.query(
+      'SELECT * FROM support_messages WHERE user_id = $1 ORDER BY created_at ASC',
+      [userId]
+    );
+    
+    // Mark user messages as read
+    await pool.query(
+      "UPDATE support_messages SET is_read = TRUE WHERE user_id = $1 AND sender = 'user'",
+      [userId]
+    );
+    
+    res.json({ 
+      success: true, 
+      user: userResult.rows[0],
+      messages: messagesResult.rows 
+    });
+  } catch (e) {
+    console.error('Sub-admin messages error:', e);
+    res.status(500).json({ error: 'Failed to get messages' });
+  }
+});
+
+// Sub-admin: Support - Send message
+app.post('/api/subadmin/support/send', subAdminAuth, async (req, res) => {
+  try {
+    const { userId, message } = req.body;
+    
+    if (!userId || !message || !message.trim()) {
+      return res.status(400).json({ error: 'User ID and message are required' });
+    }
+    
+    const userCheck = await pool.query('SELECT id FROM users WHERE id = $1', [userId]);
+    if (userCheck.rows.length === 0) {
+      return res.status(404).json({ error: 'User not found' });
+    }
+    
+    const result = await pool.query(
+      "INSERT INTO support_messages (user_id, sender, message) VALUES ($1, 'admin', $2) RETURNING *",
+      [userId, message.trim()]
+    );
+    
+    console.log(`💬 Sub-admin message to user ${userId}: ${message.slice(0, 50)}...`);
+    
+    res.json({ success: true, message: result.rows[0] });
+  } catch (e) {
+    console.error('Sub-admin send error:', e);
+    res.status(500).json({ error: 'Failed to send message' });
+  }
+});
+
+// Sub-admin: Support - Get unread count
+app.get('/api/subadmin/support/unread', subAdminAuth, async (req, res) => {
+  try {
+    const result = await pool.query(
+      "SELECT COUNT(*) as count FROM support_messages WHERE sender = 'user' AND is_read = FALSE"
+    );
+    
+    res.json({ success: true, count: parseInt(result.rows[0].count) });
+  } catch (e) {
+    console.error('Sub-admin unread error:', e);
+    res.status(500).json({ error: 'Failed to get unread count' });
   }
 });
 
