@@ -327,8 +327,11 @@ export default function App() {
     <UserContext.Provider value={{ user, setUser, refreshUser }}>
       <BrowserRouter>
         <Routes>
-          {/* Landing/Welcome page - visitors see this first */}
-          <Route path="/" element={<Welcome />} />
+          {/* CONVERSION OPTIMIZATION: Go straight to Auth, skip Welcome page */}
+          {/* To restore Welcome page, swap the comments below */}
+          <Route path="/" element={<Auth />} />
+          {/* <Route path="/" element={<Welcome />} /> */}
+          <Route path="/welcome" element={<Welcome />} />
           
           {/* Auth pages */}
           <Route path="/auth" element={<Auth />} />
@@ -362,7 +365,7 @@ export default function App() {
           <Route path="/studyhub" element={<StudyHub />} />
 
           
-          {/* Catch-all - redirect to welcome */}
+          {/* Catch-all - redirect to auth */}
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
 

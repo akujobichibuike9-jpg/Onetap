@@ -477,7 +477,7 @@ export default function SubAdmin() {
                   </tr>
                 </thead>
                 <tbody>
-                  {users.slice(0, 50).map(u => (
+                  {users.map(u => (
                     <tr key={u.id} style={{ borderBottom: '1px solid #222D34' }}>
                       <td style={{ padding: 14 }}>
                         <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
@@ -534,7 +534,7 @@ export default function SubAdmin() {
             </div>
 
             <div style={{ background: '#1F2C34', borderRadius: 12, overflow: 'hidden' }}>
-              {filteredTxs.slice(0, 100).map(tx => (
+              {filteredTxs.map(tx => (
                 <div key={tx.id} style={{ padding: 14, borderBottom: '1px solid #222D34', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                   <div>
                     <p style={{ color: '#E9EDEF', fontSize: 14, margin: 0 }}>{tx.description?.slice(0, 50)}</p>
