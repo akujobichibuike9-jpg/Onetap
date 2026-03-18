@@ -6142,7 +6142,7 @@ app.get('/api/subadmin/users', subAdminAuth, async (req, res) => {
       query += ` AND (first_name ILIKE $1 OR last_name ILIKE $1 OR email ILIKE $1 OR phone ILIKE $1)`;
     }
     
-    query += ' ORDER BY created_at DESC LIMIT 200';
+    query += ' ORDER BY created_at DESC';
     
     const result = await pool.query(query, params);
     res.json({ users: result.rows });
