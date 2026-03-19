@@ -512,15 +512,15 @@ export default function GiftCards() {
               <>
                 {/* Popular Section */}
                 {selectedCategory === 'all' && !searchQuery && filteredProducts.filter(p => isPopular(p.productName)).length > 0 && (
-                  <div style={{ marginBottom: 24 }}>
-                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 14 }}>
-                      <h3 style={{ fontSize: 17, fontWeight: 700, color: C.text }}>Popular</h3>
+                  <div style={{ marginBottom: 20 }}>
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 12 }}>
+                      <h3 style={{ fontSize: 16, fontWeight: 700, color: C.text }}>Popular</h3>
                       <button 
                         style={{ 
                           background: 'none', 
                           border: 'none', 
                           color: C.primary, 
-                          fontSize: 13, 
+                          fontSize: 12, 
                           fontWeight: 600,
                           cursor: 'pointer',
                           display: 'flex',
@@ -528,13 +528,13 @@ export default function GiftCards() {
                           gap: 2
                         }}
                       >
-                        Show All <ChevronRight size={16} />
+                        Show All <ChevronRight size={14} />
                       </button>
                     </div>
                     
-                    {/* Popular Grid - 2 columns */}
-                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: 12 }}>
-                      {filteredProducts.filter(p => isPopular(p.productName)).slice(0, 4).map((product) => {
+                    {/* Popular Grid - 3 columns */}
+                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 10 }}>
+                      {filteredProducts.filter(p => isPopular(p.productName)).slice(0, 6).map((product) => {
                         const brandStyle = getBrandStyle(product.productName);
                         const minPrice = product.pricesNGN?.[0]?.priceNGN || product.minPriceNGN;
                         
@@ -549,68 +549,47 @@ export default function GiftCards() {
                               aspectRatio: '1',
                               background: brandStyle.bg,
                               border: 'none',
-                              borderRadius: 16,
+                              borderRadius: 14,
                               cursor: 'pointer',
                               position: 'relative',
                               overflow: 'hidden'
                             }}
                           >
-                            {/* Decorative circles */}
+                            {/* Decorative circle */}
                             <div style={{
                               position: 'absolute',
-                              top: -25,
-                              right: -25,
-                              width: 70,
-                              height: 70,
+                              top: -15,
+                              right: -15,
+                              width: 50,
+                              height: 50,
                               borderRadius: '50%',
                               background: 'rgba(255,255,255,0.1)'
                             }} />
-                            <div style={{
-                              position: 'absolute',
-                              bottom: -35,
-                              left: -35,
-                              width: 90,
-                              height: 90,
-                              borderRadius: '50%',
-                              background: 'rgba(255,255,255,0.05)'
-                            }} />
                             
-                            {/* Center Logo */}
+                            {/* Large Center Logo */}
                             <div style={{ 
                               position: 'absolute',
-                              top: '40%',
+                              top: '50%',
                               left: '50%',
-                              transform: 'translate(-50%, -50%)'
+                              transform: 'translate(-50%, -50%)',
+                              width: '70%',
+                              height: '70%',
+                              display: 'flex',
+                              alignItems: 'center',
+                              justifyContent: 'center'
                             }}>
                               {product.logoUrls?.[0] ? (
                                 <img 
                                   src={product.logoUrls[0]} 
                                   alt={product.productName}
-                                  style={{ width: 60, height: 60, objectFit: 'contain' }}
+                                  style={{ 
+                                    maxWidth: '100%', 
+                                    maxHeight: '100%', 
+                                    objectFit: 'contain' 
+                                  }}
                                 />
                               ) : (
-                                <Gift size={50} color="#fff" />
-                              )}
-                            </div>
-                            
-                            {/* Price Overlay */}
-                            <div style={{
-                              position: 'absolute',
-                              bottom: 12,
-                              left: 12,
-                              right: 12,
-                              background: 'rgba(0,0,0,0.5)',
-                              backdropFilter: 'blur(8px)',
-                              padding: '8px 10px',
-                              borderRadius: 10
-                            }}>
-                              <p style={{ color: '#fff', fontSize: 14, fontWeight: 700, marginBottom: 2 }}>
-                                {formatNaira(minPrice)}
-                              </p>
-                              {product.discountPercentage > 0 && (
-                                <p style={{ color: C.success, fontSize: 11, fontWeight: 600 }}>
-                                  Save up to {product.discountPercentage}%
-                                </p>
+                                <Gift size={40} color="#fff" />
                               )}
                             </div>
                           </button>
@@ -622,17 +601,17 @@ export default function GiftCards() {
 
                 {/* All Cards Section */}
                 <div>
-                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 14 }}>
-                    <h3 style={{ fontSize: 17, fontWeight: 700, color: C.text }}>
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 12 }}>
+                    <h3 style={{ fontSize: 16, fontWeight: 700, color: C.text }}>
                       {selectedCategory === 'all' ? 'All Gift Cards' : CATEGORIES.find(c => c.id === selectedCategory)?.name}
                     </h3>
-                    <span style={{ fontSize: 13, color: C.textMuted }}>
-                      {filteredProducts.length} cards
+                    <span style={{ fontSize: 12, color: C.textMuted }}>
+                      {filteredProducts.length}
                     </span>
                   </div>
 
-                  {/* Square Grid - 2 columns */}
-                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: 12 }}>
+                  {/* Square Grid - 3 columns */}
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 10 }}>
                     {filteredProducts.map((product, idx) => {
                       const brandStyle = getBrandStyle(product.productName);
                       const minPrice = product.pricesNGN?.[0]?.priceNGN || product.minPriceNGN;
@@ -650,79 +629,54 @@ export default function GiftCards() {
                             padding: 0,
                             cursor: 'pointer',
                             textAlign: 'left',
-                            animation: `fadeIn 0.3s ease ${idx * 0.02}s both`
+                            animation: `fadeIn 0.2s ease ${idx * 0.015}s both`
                           }}
                         >
                           {/* Square Card */}
                           <div style={{
                             aspectRatio: '1',
                             background: brandStyle.bg,
-                            borderRadius: 16,
+                            borderRadius: 14,
                             position: 'relative',
                             overflow: 'hidden',
-                            marginBottom: 8
+                            marginBottom: 6
                           }}>
-                            {/* Decorative circles */}
+                            {/* Decorative circle */}
                             <div style={{
                               position: 'absolute',
-                              top: -25,
-                              right: -25,
-                              width: 70,
-                              height: 70,
+                              top: -15,
+                              right: -15,
+                              width: 50,
+                              height: 50,
                               borderRadius: '50%',
                               background: 'rgba(255,255,255,0.1)'
                             }} />
-                            <div style={{
-                              position: 'absolute',
-                              bottom: -35,
-                              left: -35,
-                              width: 90,
-                              height: 90,
-                              borderRadius: '50%',
-                              background: 'rgba(255,255,255,0.05)'
-                            }} />
                             
-                            {/* Center Logo */}
+                            {/* Large Center Logo */}
                             <div style={{ 
                               position: 'absolute',
-                              top: '40%',
+                              top: '50%',
                               left: '50%',
-                              transform: 'translate(-50%, -50%)'
+                              transform: 'translate(-50%, -50%)',
+                              width: '70%',
+                              height: '70%',
+                              display: 'flex',
+                              alignItems: 'center',
+                              justifyContent: 'center'
                             }}>
                               {product.logoUrls?.[0] ? (
                                 <img 
                                   src={product.logoUrls[0]} 
                                   alt={product.productName}
                                   style={{ 
-                                    width: 60, 
-                                    height: 60,
+                                    maxWidth: '100%', 
+                                    maxHeight: '100%',
                                     objectFit: 'contain'
                                   }}
                                   onError={(e) => { e.target.style.display = 'none'; }}
                                 />
                               ) : (
-                                <Gift size={50} color={brandStyle.text} />
-                              )}
-                            </div>
-                            
-                            {/* Price Overlay */}
-                            <div style={{
-                              position: 'absolute',
-                              bottom: 12,
-                              left: 12,
-                              right: 12,
-                              background: 'rgba(0,0,0,0.5)',
-                              backdropFilter: 'blur(8px)',
-                              padding: '8px 10px',
-                              borderRadius: 10
-                            }}>
-                              <p style={{ color: '#fff', fontSize: 14, fontWeight: 700, marginBottom: 2 }}>
-                                {formatNaira(minPrice)}
-                              </p>
-                              {product.discountPercentage > 0 && (
-                                <p style={{ color: C.success, fontSize: 11, fontWeight: 600 }}>
-                                  Save up to {product.discountPercentage}%
-                                </p>
+                                <Gift size={36} color={brandStyle.text} />
                               )}
                             </div>
                             
@@ -730,23 +684,23 @@ export default function GiftCards() {
                             {product.discountPercentage > 0 && (
                               <div style={{
                                 position: 'absolute',
-                                top: 10,
-                                right: 10,
+                                top: 6,
+                                left: 6,
                                 background: C.success,
-                                padding: '4px 8px',
-                                borderRadius: 6
+                                padding: '2px 6px',
+                                borderRadius: 4
                               }}>
-                                <span style={{ color: '#fff', fontSize: 10, fontWeight: 700 }}>
-                                  {product.discountPercentage}% OFF
+                                <span style={{ color: '#fff', fontSize: 9, fontWeight: 700 }}>
+                                  -{product.discountPercentage}%
                                 </span>
                               </div>
                             )}
                           </div>
                           
-                          {/* Product Name Below */}
+                          {/* Product Name */}
                           <p style={{ 
                             color: C.text, 
-                            fontSize: 13, 
+                            fontSize: 11, 
                             fontWeight: 600,
                             marginBottom: 2,
                             overflow: 'hidden',
@@ -755,8 +709,8 @@ export default function GiftCards() {
                           }}>
                             {product.productName}
                           </p>
-                          <p style={{ color: C.textMuted, fontSize: 12 }}>
-                            {product.country?.name || 'Gift Card'}
+                          <p style={{ color: C.textMuted, fontSize: 10 }}>
+                            From {formatNaira(minPrice)}
                           </p>
                         </button>
                       );
