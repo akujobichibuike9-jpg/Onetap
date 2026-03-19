@@ -76,6 +76,15 @@ const getCategory = (productName) => {
   return 'all';
 };
 
+// Popular brands to feature at top
+const POPULAR_BRANDS = ['amazon', 'steam', 'netflix', 'spotify', 'playstation', 'xbox', 'apple', 'google'];
+
+// Check if product is popular
+const isPopular = (productName) => {
+  const name = productName?.toLowerCase() || '';
+  return POPULAR_BRANDS.some(brand => name.includes(brand));
+};
+
 export default function GiftCards() {
   const navigate = useNavigate();
   const { user, refreshUser } = useUser();
@@ -477,7 +486,7 @@ export default function GiftCards() {
               })}
             </div>
 
-            {/* Products Grid */}
+            {/* Products List */}
             {searchLoading && products.length === 0 ? (
               <div style={{ textAlign: 'center', padding: 60 }}>
                 <div style={{
@@ -500,114 +509,349 @@ export default function GiftCards() {
                 <p style={{ color: C.textMuted }}>No gift cards found</p>
               </div>
             ) : (
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: 12 }}>
-                {filteredProducts.map((product, idx) => {
-                  const brandStyle = getBrandStyle(product.productName);
-                  const minPrice = product.pricesNGN?.[0]?.priceNGN || product.minPriceNGN;
-                  
-                  return (
-                    <button
-                      key={product.productId}
-                      onClick={() => {
-                        setSelectedProduct(product);
-                        setStep('details');
-                      }}
-                      style={{
-                        background: C.bgCard,
-                        border: '1px solid rgba(255,255,255,0.06)',
-                        borderRadius: 16,
-                        padding: 0,
-                        cursor: 'pointer',
-                        textAlign: 'left',
-                        overflow: 'hidden',
-                        transition: 'transform 0.2s, box-shadow 0.2s',
-                        animation: `fadeIn 0.3s ease ${idx * 0.03}s both`
-                      }}
-                    >
-                      {/* Card Header with Brand Color */}
-                      <div style={{
-                        height: 80,
-                        background: brandStyle.bg,
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'center',
-                        position: 'relative',
-                        overflow: 'hidden'
-                      }}>
-                        {/* Decorative circles */}
-                        <div style={{
-                          position: 'absolute',
-                          top: -20,
-                          right: -20,
-                          width: 60,
-                          height: 60,
-                          borderRadius: '50%',
-                          background: 'rgba(255,255,255,0.1)'
-                        }} />
-                        <div style={{
-                          position: 'absolute',
-                          bottom: -30,
-                          left: -30,
-                          width: 80,
-                          height: 80,
-                          borderRadius: '50%',
-                          background: 'rgba(255,255,255,0.05)'
-                        }} />
-                        
-                        {product.logoUrls?.[0] ? (
-                          <img 
-                            src={product.logoUrls[0]} 
-                            alt={product.productName}
-                            style={{ 
-                              maxWidth: '60%', 
-                              maxHeight: 50,
-                              objectFit: 'contain',
-                              position: 'relative',
-                              zIndex: 1
-                            }}
-                            onError={(e) => { e.target.style.display = 'none'; }}
-                          />
-                        ) : (
-                          <Gift size={32} color={brandStyle.text} />
-                        )}
-                      </div>
-
-                      {/* Card Body */}
-                      <div style={{ padding: 14 }}>
-                        <p style={{ 
-                          color: C.text, 
+              <>
+                {/* Popular Section */}
+                {selectedCategory === 'all' && !searchQuery && (
+                  <div style={{ marginBottom: 28 }}>
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 16 }}>
+                      <h3 style={{ fontSize: 18, fontWeight: 700, color: C.text }}>Popular</h3>
+                      <button 
+                        onClick={() => setSelectedCategory('all')}
+                        style={{ 
+                          background: 'none', 
+                          border: 'none', 
+                          color: C.primary, 
                           fontSize: 13, 
-                          fontWeight: 600, 
-                          marginBottom: 8,
-                          overflow: 'hidden',
-                          textOverflow: 'ellipsis',
-                          whiteSpace: 'nowrap'
-                        }}>
-                          {product.productName}
-                        </p>
-                        
-                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-                          <span style={{ color: C.textMuted, fontSize: 12 }}>
-                            From {formatNaira(minPrice)}
-                          </span>
-                          {product.discountPercentage > 0 && (
-                            <span style={{
-                              padding: '3px 8px',
-                              background: 'rgba(16,185,129,0.15)',
-                              color: C.success,
-                              fontSize: 10,
-                              fontWeight: 600,
-                              borderRadius: 6
-                            }}>
-                              {product.discountPercentage}% OFF
+                          fontWeight: 600,
+                          cursor: 'pointer',
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: 4
+                        }}
+                      >
+                        Show All <ChevronRight size={16} />
+                      </button>
+                    </div>
+                    
+                    {/* Featured Large Card */}
+                    {(() => {
+                      const featured = filteredProducts.filter(p => isPopular(p.productName))[0];
+                      if (!featured) return null;
+                      const brandStyle = getBrandStyle(featured.productName);
+                      const minPrice = featured.pricesNGN?.[0]?.priceNGN || featured.minPriceNGN;
+                      
+                      return (
+                        <button
+                          onClick={() => {
+                            setSelectedProduct(featured);
+                            setStep('details');
+                          }}
+                          style={{
+                            width: '100%',
+                            height: 180,
+                            background: brandStyle.bg,
+                            border: 'none',
+                            borderRadius: 20,
+                            cursor: 'pointer',
+                            position: 'relative',
+                            overflow: 'hidden',
+                            marginBottom: 14
+                          }}
+                        >
+                          {/* Decorative elements */}
+                          <div style={{
+                            position: 'absolute',
+                            top: -40,
+                            right: -40,
+                            width: 150,
+                            height: 150,
+                            borderRadius: '50%',
+                            background: 'rgba(255,255,255,0.1)'
+                          }} />
+                          <div style={{
+                            position: 'absolute',
+                            bottom: -50,
+                            left: -50,
+                            width: 180,
+                            height: 180,
+                            borderRadius: '50%',
+                            background: 'rgba(255,255,255,0.05)'
+                          }} />
+                          
+                          {/* Logo */}
+                          <div style={{ 
+                            position: 'absolute',
+                            top: '50%',
+                            left: '50%',
+                            transform: 'translate(-50%, -50%)'
+                          }}>
+                            {featured.logoUrls?.[0] ? (
+                              <img 
+                                src={featured.logoUrls[0]} 
+                                alt={featured.productName}
+                                style={{ width: 80, height: 80, objectFit: 'contain' }}
+                              />
+                            ) : (
+                              <Gift size={60} color="#fff" />
+                            )}
+                          </div>
+                          
+                          {/* Price Tag */}
+                          <div style={{
+                            position: 'absolute',
+                            bottom: 16,
+                            left: 16,
+                            background: 'rgba(0,0,0,0.6)',
+                            backdropFilter: 'blur(10px)',
+                            padding: '8px 14px',
+                            borderRadius: 10
+                          }}>
+                            <span style={{ color: '#fff', fontSize: 16, fontWeight: 700 }}>
+                              From {formatNaira(minPrice)}
                             </span>
-                          )}
-                        </div>
-                      </div>
-                    </button>
-                  );
-                })}
-              </div>
+                            {featured.discountPercentage > 0 && (
+                              <span style={{ 
+                                marginLeft: 8,
+                                color: C.success, 
+                                fontSize: 12, 
+                                fontWeight: 600 
+                              }}>
+                                Save {featured.discountPercentage}%
+                              </span>
+                            )}
+                          </div>
+                        </button>
+                      );
+                    })()}
+                    
+                    {/* Popular Grid - 2 smaller cards */}
+                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: 12 }}>
+                      {filteredProducts.filter(p => isPopular(p.productName)).slice(1, 3).map((product) => {
+                        const brandStyle = getBrandStyle(product.productName);
+                        const minPrice = product.pricesNGN?.[0]?.priceNGN || product.minPriceNGN;
+                        
+                        return (
+                          <button
+                            key={product.productId}
+                            onClick={() => {
+                              setSelectedProduct(product);
+                              setStep('details');
+                            }}
+                            style={{
+                              height: 140,
+                              background: brandStyle.bg,
+                              border: 'none',
+                              borderRadius: 16,
+                              cursor: 'pointer',
+                              position: 'relative',
+                              overflow: 'hidden'
+                            }}
+                          >
+                            <div style={{
+                              position: 'absolute',
+                              top: -20,
+                              right: -20,
+                              width: 60,
+                              height: 60,
+                              borderRadius: '50%',
+                              background: 'rgba(255,255,255,0.1)'
+                            }} />
+                            
+                            <div style={{ 
+                              position: 'absolute',
+                              top: '40%',
+                              left: '50%',
+                              transform: 'translate(-50%, -50%)'
+                            }}>
+                              {product.logoUrls?.[0] ? (
+                                <img 
+                                  src={product.logoUrls[0]} 
+                                  alt={product.productName}
+                                  style={{ width: 50, height: 50, objectFit: 'contain' }}
+                                />
+                              ) : (
+                                <Gift size={40} color="#fff" />
+                              )}
+                            </div>
+                            
+                            <div style={{
+                              position: 'absolute',
+                              bottom: 12,
+                              left: 12,
+                              right: 12
+                            }}>
+                              <p style={{ 
+                                color: '#fff', 
+                                fontSize: 14, 
+                                fontWeight: 700,
+                                textShadow: '0 2px 8px rgba(0,0,0,0.3)'
+                              }}>
+                                {formatNaira(minPrice)}
+                              </p>
+                              {product.discountPercentage > 0 && (
+                                <p style={{ color: 'rgba(255,255,255,0.8)', fontSize: 11 }}>
+                                  Save {product.discountPercentage}%
+                                </p>
+                              )}
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
+                {/* All Cards Section */}
+                <div>
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 16 }}>
+                    <h3 style={{ fontSize: 18, fontWeight: 700, color: C.text }}>
+                      {selectedCategory === 'all' ? 'All Gift Cards' : CATEGORIES.find(c => c.id === selectedCategory)?.name}
+                    </h3>
+                    <span style={{ fontSize: 13, color: C.textMuted }}>
+                      {filteredProducts.length} cards
+                    </span>
+                  </div>
+
+                  {/* Cards Grid */}
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+                    {filteredProducts.map((product, idx) => {
+                      const brandStyle = getBrandStyle(product.productName);
+                      const minPrice = product.pricesNGN?.[0]?.priceNGN || product.minPriceNGN;
+                      
+                      return (
+                        <button
+                          key={product.productId}
+                          onClick={() => {
+                            setSelectedProduct(product);
+                            setStep('details');
+                          }}
+                          style={{
+                            width: '100%',
+                            background: 'transparent',
+                            border: 'none',
+                            padding: 0,
+                            cursor: 'pointer',
+                            textAlign: 'left',
+                            animation: `fadeIn 0.3s ease ${idx * 0.02}s both`
+                          }}
+                        >
+                          {/* Large Image Card */}
+                          <div style={{
+                            width: '100%',
+                            height: 160,
+                            background: brandStyle.bg,
+                            borderRadius: 18,
+                            position: 'relative',
+                            overflow: 'hidden',
+                            marginBottom: 10
+                          }}>
+                            {/* Decorative circles */}
+                            <div style={{
+                              position: 'absolute',
+                              top: -30,
+                              right: -30,
+                              width: 100,
+                              height: 100,
+                              borderRadius: '50%',
+                              background: 'rgba(255,255,255,0.1)'
+                            }} />
+                            <div style={{
+                              position: 'absolute',
+                              bottom: -40,
+                              left: -40,
+                              width: 120,
+                              height: 120,
+                              borderRadius: '50%',
+                              background: 'rgba(255,255,255,0.05)'
+                            }} />
+                            
+                            {/* Center Logo */}
+                            <div style={{ 
+                              position: 'absolute',
+                              top: '50%',
+                              left: '50%',
+                              transform: 'translate(-50%, -50%)'
+                            }}>
+                              {product.logoUrls?.[0] ? (
+                                <img 
+                                  src={product.logoUrls[0]} 
+                                  alt={product.productName}
+                                  style={{ 
+                                    width: 70, 
+                                    height: 70,
+                                    objectFit: 'contain'
+                                  }}
+                                  onError={(e) => { e.target.style.display = 'none'; }}
+                                />
+                              ) : (
+                                <Gift size={50} color={brandStyle.text} />
+                              )}
+                            </div>
+                            
+                            {/* Price Overlay */}
+                            <div style={{
+                              position: 'absolute',
+                              bottom: 14,
+                              left: 14,
+                              background: 'rgba(0,0,0,0.6)',
+                              backdropFilter: 'blur(10px)',
+                              padding: '8px 12px',
+                              borderRadius: 10,
+                              display: 'flex',
+                              alignItems: 'center',
+                              gap: 10
+                            }}>
+                              <span style={{ color: '#fff', fontSize: 15, fontWeight: 700 }}>
+                                {formatNaira(minPrice)}
+                              </span>
+                              {product.discountPercentage > 0 && (
+                                <span style={{ 
+                                  color: C.success, 
+                                  fontSize: 12, 
+                                  fontWeight: 600 
+                                }}>
+                                  Save {product.discountPercentage}%
+                                </span>
+                              )}
+                            </div>
+                            
+                            {/* Discount Badge */}
+                            {product.discountPercentage > 0 && (
+                              <div style={{
+                                position: 'absolute',
+                                top: 14,
+                                right: 14,
+                                background: C.success,
+                                padding: '5px 10px',
+                                borderRadius: 8
+                              }}>
+                                <span style={{ color: '#fff', fontSize: 11, fontWeight: 700 }}>
+                                  {product.discountPercentage}% OFF
+                                </span>
+                              </div>
+                            )}
+                          </div>
+                          
+                          {/* Product Info Below */}
+                          <div style={{ paddingLeft: 4 }}>
+                            <p style={{ 
+                              color: C.text, 
+                              fontSize: 15, 
+                              fontWeight: 600,
+                              marginBottom: 2
+                            }}>
+                              {product.productName}
+                            </p>
+                            <p style={{ color: C.textMuted, fontSize: 13 }}>
+                              {product.country?.name || 'Gift Card'}
+                            </p>
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              </>
             )}
           </>
         )}
