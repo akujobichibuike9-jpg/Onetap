@@ -327,11 +327,8 @@ export default function App() {
     <UserContext.Provider value={{ user, setUser, refreshUser }}>
       <BrowserRouter>
         <Routes>
-          {/* CONVERSION OPTIMIZATION: Go straight to Auth, skip Welcome page */}
-          {/* To restore Welcome page, swap the comments below */}
-          <Route path="/" element={<Auth />} />
-          {/* <Route path="/" element={<Welcome />} /> */}
-          <Route path="/welcome" element={<Welcome />} />
+          {/* Landing page - Welcome page restored */}
+          <Route path="/" element={<Welcome />} />
           
           {/* Auth pages */}
           <Route path="/auth" element={<Auth />} />

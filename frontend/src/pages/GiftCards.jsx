@@ -1,12 +1,24 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import api from '../api';
 import { C, formatNaira, useUser } from '../App';
 import { BottomNav } from './Dashboard';
 import { 
   ArrowLeft, Gift, Search, ChevronRight, Loader, Check, Copy, 
-  Mail, Phone, CreditCard, AlertCircle, X, Globe
+  Mail, AlertCircle, X, Globe, Sparkles, ShoppingBag, Gamepad2,
+  Music, Film, Coffee, Smartphone, CreditCard, ChevronDown
 } from 'lucide-react';
+
+// Categories with icons
+const CATEGORIES = [
+  { id: 'all', name: 'All', icon: Sparkles },
+  { id: 'shopping', name: 'Shopping', icon: ShoppingBag },
+  { id: 'gaming', name: 'Gaming', icon: Gamepad2 },
+  { id: 'entertainment', name: 'Entertainment', icon: Film },
+  { id: 'music', name: 'Music', icon: Music },
+  { id: 'food', name: 'Food', icon: Coffee },
+  { id: 'mobile', name: 'Mobile', icon: Smartphone },
+];
 
 // Country options
 const COUNTRIES = [
@@ -20,43 +32,80 @@ const COUNTRIES = [
   { code: 'KE', name: 'Kenya', flag: '🇰🇪' },
   { code: 'ZA', name: 'South Africa', flag: '🇿🇦' },
   { code: 'IN', name: 'India', flag: '🇮🇳' },
-  { code: 'BR', name: 'Brazil', flag: '🇧🇷' },
-  { code: 'MX', name: 'Mexico', flag: '🇲🇽' },
   { code: 'AU', name: 'Australia', flag: '🇦🇺' },
   { code: 'AE', name: 'UAE', flag: '🇦🇪' },
 ];
 
+// Brand colors for known brands
+const BRAND_COLORS = {
+  'amazon': { bg: 'linear-gradient(135deg, #FF9900 0%, #FFB84D 100%)', text: '#232F3E' },
+  'steam': { bg: 'linear-gradient(135deg, #1B2838 0%, #2A475E 100%)', text: '#66C0F4' },
+  'playstation': { bg: 'linear-gradient(135deg, #003087 0%, #0070D1 100%)', text: '#FFFFFF' },
+  'xbox': { bg: 'linear-gradient(135deg, #107C10 0%, #1DB954 100%)', text: '#FFFFFF' },
+  'netflix': { bg: 'linear-gradient(135deg, #E50914 0%, #FF4444 100%)', text: '#FFFFFF' },
+  'spotify': { bg: 'linear-gradient(135deg, #1DB954 0%, #1ED760 100%)', text: '#FFFFFF' },
+  'apple': { bg: 'linear-gradient(135deg, #555555 0%, #333333 100%)', text: '#FFFFFF' },
+  'itunes': { bg: 'linear-gradient(135deg, #FB5BC5 0%, #8B5CF6 100%)', text: '#FFFFFF' },
+  'google': { bg: 'linear-gradient(135deg, #4285F4 0%, #34A853 50%, #FBBC04 100%)', text: '#FFFFFF' },
+  'uber': { bg: 'linear-gradient(135deg, #000000 0%, #276EF1 100%)', text: '#FFFFFF' },
+  'nike': { bg: 'linear-gradient(135deg, #111111 0%, #333333 100%)', text: '#FFFFFF' },
+  'ebay': { bg: 'linear-gradient(135deg, #E53238 0%, #F5AF02 50%, #86B817 100%)', text: '#FFFFFF' },
+  'roblox': { bg: 'linear-gradient(135deg, #FF0000 0%, #FF4444 100%)', text: '#FFFFFF' },
+  'fortnite': { bg: 'linear-gradient(135deg, #9D4DCC 0%, #5BCEFA 100%)', text: '#FFFFFF' },
+  'default': { bg: 'linear-gradient(135deg, #667eea 0%, #764ba2 100%)', text: '#FFFFFF' }
+};
+
+// Get brand styling
+const getBrandStyle = (productName) => {
+  const name = productName?.toLowerCase() || '';
+  for (const [brand, style] of Object.entries(BRAND_COLORS)) {
+    if (name.includes(brand)) return style;
+  }
+  return BRAND_COLORS.default;
+};
+
+// Get category from product name
+const getCategory = (productName) => {
+  const name = productName?.toLowerCase() || '';
+  if (name.includes('amazon') || name.includes('ebay') || name.includes('walmart') || name.includes('target')) return 'shopping';
+  if (name.includes('steam') || name.includes('playstation') || name.includes('xbox') || name.includes('nintendo') || name.includes('roblox') || name.includes('fortnite')) return 'gaming';
+  if (name.includes('netflix') || name.includes('hulu') || name.includes('disney')) return 'entertainment';
+  if (name.includes('spotify') || name.includes('apple music') || name.includes('itunes')) return 'music';
+  if (name.includes('uber eat') || name.includes('doordash') || name.includes('starbucks') || name.includes('mcdonald')) return 'food';
+  if (name.includes('google play') || name.includes('app store') || name.includes('apple')) return 'mobile';
+  return 'all';
+};
+
 export default function GiftCards() {
   const navigate = useNavigate();
   const { user, refreshUser } = useUser();
+  const searchRef = useRef(null);
   
   // States
-  const [step, setStep] = useState('browse'); // browse, details, checkout, success
+  const [step, setStep] = useState('browse');
   const [loading, setLoading] = useState(false);
   const [searchLoading, setSearchLoading] = useState(false);
   const [products, setProducts] = useState([]);
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedCountry, setSelectedCountry] = useState('US');
+  const [selectedCategory, setSelectedCategory] = useState('all');
   const [selectedProduct, setSelectedProduct] = useState(null);
   const [selectedAmount, setSelectedAmount] = useState(null);
-  const [selectedDenominationIndex, setSelectedDenominationIndex] = useState(null);
+  const [selectedIndex, setSelectedIndex] = useState(null);
   const [customAmount, setCustomAmount] = useState('');
   const [recipientEmail, setRecipientEmail] = useState('');
-  const [recipientPhone, setRecipientPhone] = useState('');
   const [senderName, setSenderName] = useState('');
-  const [markup, setMarkup] = useState(5);
-  const [exchangeRate, setExchangeRate] = useState(1600); // Default USD to NGN rate - will be updated from API
   const [error, setError] = useState('');
   const [purchaseResult, setPurchaseResult] = useState(null);
   const [copiedField, setCopiedField] = useState(null);
   const [showCountryPicker, setShowCountryPicker] = useState(false);
+  const [markup, setMarkup] = useState(5);
 
-  // Load products on mount and country change
+  // Load products
   useEffect(() => {
     loadProducts();
   }, [selectedCountry]);
 
-  // Load products (now includes exchange rate from backend)
   const loadProducts = async (search = '') => {
     setSearchLoading(true);
     setError('');
@@ -65,45 +114,16 @@ export default function GiftCards() {
       if (search) params.append('productName', search);
       
       const res = await api.get(`/giftcards/products?${params}`);
-      
-      // DEBUG: Log full response
-      console.log('🎁 GiftCards API Response:', {
-        productCount: res.data.products?.length || 0,
-        exchangeRate: res.data.exchangeRate,
-        markup: res.data.markup,
-        rateSource: res.data.rateSource
-      });
-      
       setProducts(res.data.products || []);
       setMarkup(res.data.markup || 5);
-      
-      // Get live exchange rate from backend
-      if (res.data.exchangeRate && res.data.exchangeRate > 100) {
-        console.log(`🎁 Exchange rate set: ₦${res.data.exchangeRate}/USD (from ${res.data.rateSource || 'API'})`);
-        setExchangeRate(res.data.exchangeRate);
-      }
-      
-      // DEBUG: Log first product's NGN prices
-      if (res.data.products?.length > 0) {
-        const p = res.data.products[0];
-        console.log('🎁 First product:', {
-          name: p.productName,
-          type: p.denominationType,
-          recipientCurrency: p.recipientCurrencyCode,
-          pricesNGN: p.pricesNGN?.slice(0, 3),
-          minPriceNGN: p.minPriceNGN,
-          maxPriceNGN: p.maxPriceNGN,
-          hasNGNPrices: !!p.pricesNGN
-        });
-      }
     } catch (err) {
-      console.error('🎁 Load products error:', err);
+      console.error('Load products error:', err);
       setError(err.response?.data?.error || 'Failed to load gift cards');
     }
     setSearchLoading(false);
   };
 
-  // Search with debounce
+  // Search debounce
   useEffect(() => {
     const timer = setTimeout(() => {
       if (searchQuery.length >= 2) {
@@ -115,88 +135,50 @@ export default function GiftCards() {
     return () => clearTimeout(timer);
   }, [searchQuery]);
 
-  // Handle product selection
-  const handleProductSelect = (product) => {
-    setSelectedProduct(product);
-    setSelectedAmount(null);
-    setSelectedDenominationIndex(null);
-    setCustomAmount('');
-    setStep('details');
-  };
+  // Filter products by category
+  const filteredProducts = selectedCategory === 'all' 
+    ? products 
+    : products.filter(p => getCategory(p.productName) === selectedCategory);
 
-  // Get price in NGN - using backend-calculated prices (based on Reloadly's USD cost)
-  const getPriceNGN = (product, recipientAmount, index) => {
+  // Get price in NGN
+  const getPriceNGN = (product, amount, index) => {
     if (!product) return 0;
     
-    // Use pre-calculated NGN prices from backend (based on Reloadly's USD cost + markup)
+    // Use backend-calculated prices (now correctly using sender currency)
     if (product.pricesNGN && index !== null && index !== undefined) {
       const priceData = product.pricesNGN[index];
-      if (priceData?.priceNGN) {
-        console.log(`🎁 Using backend price: ${priceData.recipientCurrency} ${priceData.recipientValue} → $${priceData.costUSD} → ₦${priceData.priceNGN}`);
-        return priceData.priceNGN;
-      }
+      if (priceData?.priceNGN) return priceData.priceNGN;
     }
     
-    // RANGE denomination - use minPriceNGN/maxPriceNGN for interpolation
-    if (product.denominationType === 'RANGE' && recipientAmount) {
-      if (product.minPriceNGN && product.maxPriceNGN && 
-          product.minRecipientDenomination && product.maxRecipientDenomination) {
+    // RANGE fallback
+    if (product.denominationType === 'RANGE' && amount) {
+      if (product.minPriceNGN && product.maxPriceNGN) {
         const minRecip = product.minRecipientDenomination;
         const maxRecip = product.maxRecipientDenomination;
-        const minNGN = product.minPriceNGN;
-        const maxNGN = product.maxPriceNGN;
-        
-        // Linear interpolation
-        const ratio = (recipientAmount - minRecip) / (maxRecip - minRecip);
-        const interpolatedPrice = minNGN + ratio * (maxNGN - minNGN);
-        const finalPrice = Math.ceil(interpolatedPrice);
-        
-        console.log(`🎁 RANGE: ${product.recipientCurrencyCode} ${recipientAmount} → ₦${finalPrice}`);
-        return finalPrice;
+        const ratio = (amount - minRecip) / (maxRecip - minRecip);
+        return Math.ceil(product.minPriceNGN + ratio * (product.maxPriceNGN - product.minPriceNGN));
       }
-      
-      // Fallback for RANGE
-      const amountNGN = recipientAmount * exchangeRate;
-      return Math.ceil(amountNGN * (1 + markup / 100));
-    }
-    
-    // Fallback for FIXED without backend prices
-    if (product.denominationType === 'FIXED' && index !== null) {
-      // Use fixedSenderDenominations if available (USD cost)
-      const costUSD = product.fixedSenderDenominations?.[index] || recipientAmount;
-      const costNGN = costUSD * exchangeRate;
-      const finalPrice = Math.ceil(costNGN * (1 + markup / 100));
-      console.log(`🎁 FIXED fallback: $${costUSD} × ₦${exchangeRate} = ₦${finalPrice}`);
-      return finalPrice;
     }
     
     return 0;
   };
 
-  // Handle fixed denomination selection
-  const handleDenominationSelect = (amount, index) => {
-    setSelectedAmount(amount);
-    setSelectedDenominationIndex(index);
-    setCustomAmount('');
+  // Currency symbols
+  const getCurrencySymbol = (code) => {
+    const symbols = { USD: '$', GBP: '£', EUR: '€', NGN: '₦', CAD: 'C$', AUD: 'A$' };
+    return symbols[code] || code + ' ';
   };
 
   // Handle purchase
   const handlePurchase = async () => {
     const amount = selectedAmount || parseFloat(customAmount);
     
-    if (!amount) {
-      setError('Please select or enter an amount');
-      return;
-    }
-    if (!recipientEmail || !recipientEmail.includes('@')) {
-      setError('Please enter a valid email address');
-      return;
-    }
+    if (!amount) return setError('Please select an amount');
+    if (!recipientEmail?.includes('@')) return setError('Enter a valid email');
 
-    const totalPrice = getPriceNGN(selectedProduct, amount, selectedDenominationIndex);
+    const totalPrice = getPriceNGN(selectedProduct, amount, selectedIndex);
     if (user.balance < totalPrice) {
-      setError(`Insufficient balance. You need ${formatNaira(totalPrice)}`);
-      return;
+      return setError(`Insufficient balance. Need ${formatNaira(totalPrice)}`);
     }
 
     setLoading(true);
@@ -207,7 +189,6 @@ export default function GiftCards() {
         productId: selectedProduct.productId,
         amount,
         recipientEmail,
-        recipientPhone: recipientPhone || undefined,
         senderName: senderName || user?.name || 'OneTap User'
       });
 
@@ -215,10 +196,8 @@ export default function GiftCards() {
       await refreshUser();
       setStep('success');
     } catch (err) {
-      console.error('Purchase error:', err);
-      setError(err.response?.data?.error || 'Purchase failed. Please try again.');
+      setError(err.response?.data?.error || 'Purchase failed');
     }
-
     setLoading(false);
   };
 
@@ -234,80 +213,129 @@ export default function GiftCards() {
     setStep('browse');
     setSelectedProduct(null);
     setSelectedAmount(null);
-    setSelectedDenominationIndex(null);
+    setSelectedIndex(null);
     setCustomAmount('');
     setRecipientEmail('');
-    setRecipientPhone('');
     setSenderName('');
     setPurchaseResult(null);
     setError('');
   };
 
-  // Get currency symbol
-  const getCurrencySymbol = (code) => {
-    const symbols = { USD: '$', GBP: '£', EUR: '€', NGN: '₦', CAD: 'C$', AUD: 'A$', INR: '₹' };
-    return symbols[code] || code + ' ';
-  };
-
-  // Get selected country
   const selectedCountryData = COUNTRIES.find(c => c.code === selectedCountry);
 
   return (
-    <div style={{ minHeight: '100vh', background: C.bg, paddingBottom: 100 }}>
+    <div style={{ 
+      minHeight: '100vh', 
+      background: C.bg, 
+      paddingBottom: 100,
+      position: 'relative'
+    }}>
+      {/* Ambient glow */}
+      <div style={{
+        position: 'fixed',
+        top: -200,
+        right: -200,
+        width: 400,
+        height: 400,
+        background: 'radial-gradient(circle, rgba(139,92,246,0.15) 0%, transparent 70%)',
+        pointerEvents: 'none',
+        zIndex: 0
+      }} />
+      
       {/* Header */}
       <div style={{ 
         padding: '16px 20px', 
-        background: C.bgCard, 
-        borderBottom: `1px solid ${C.border}`,
-        display: 'flex', 
-        alignItems: 'center', 
-        gap: 16,
+        background: `linear-gradient(180deg, ${C.bgCard} 0%, transparent 100%)`,
         position: 'sticky',
         top: 0,
-        zIndex: 10
+        zIndex: 10,
+        backdropFilter: 'blur(20px)'
       }}>
-        <button 
-          onClick={() => step === 'browse' ? navigate(-1) : setStep('browse')} 
-          style={{ background: 'none', border: 'none', color: C.text, cursor: 'pointer', padding: 8 }}
-        >
-          <ArrowLeft size={24} />
-        </button>
-        <div style={{ flex: 1 }}>
-          <h1 style={{ fontSize: 18, fontWeight: 700, color: C.text }}>Gift Cards</h1>
-          <p style={{ fontSize: 12, color: C.textMuted }}>
-            {step === 'browse' && `${products.length} cards available`}
-            {step === 'details' && selectedProduct?.productName}
-            {step === 'checkout' && 'Complete Purchase'}
-            {step === 'success' && 'Purchase Complete!'}
-          </p>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 16 }}>
+          <button 
+            onClick={() => step === 'browse' ? navigate(-1) : resetForm()} 
+            style={{ 
+              background: 'rgba(255,255,255,0.05)', 
+              border: 'none', 
+              color: C.text, 
+              cursor: 'pointer', 
+              padding: 10,
+              borderRadius: 12,
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center'
+            }}
+          >
+            <ArrowLeft size={20} />
+          </button>
+          <div style={{ flex: 1 }}>
+            <h1 style={{ fontSize: 20, fontWeight: 700, color: C.text, letterSpacing: '-0.5px' }}>
+              Gift Cards
+            </h1>
+          </div>
+          <div style={{ 
+            padding: '8px 14px', 
+            background: 'linear-gradient(135deg, rgba(16,185,129,0.15) 0%, rgba(16,185,129,0.05) 100%)',
+            borderRadius: 12, 
+            border: '1px solid rgba(16,185,129,0.2)'
+          }}>
+            <span style={{ fontSize: 14, color: C.success, fontWeight: 600 }}>
+              {formatNaira(user?.balance)}
+            </span>
+          </div>
         </div>
-        <div style={{ 
-          padding: '8px 12px', 
-          background: C.bgGlass, 
-          borderRadius: 10, 
-          fontSize: 13, 
-          color: C.success, 
-          fontWeight: 600 
-        }}>
-          {formatNaira(user?.balance)}
-        </div>
+
+        {/* Search Bar - only on browse */}
+        {step === 'browse' && (
+          <div style={{ 
+            display: 'flex', 
+            alignItems: 'center', 
+            gap: 10, 
+            padding: '12px 16px', 
+            background: 'rgba(255,255,255,0.03)',
+            border: '1px solid rgba(255,255,255,0.06)',
+            borderRadius: 14,
+          }}>
+            <Search size={18} color={C.textMuted} />
+            <input
+              ref={searchRef}
+              value={searchQuery}
+              onChange={e => setSearchQuery(e.target.value)}
+              placeholder="Search gift cards..."
+              style={{
+                flex: 1,
+                background: 'none',
+                border: 'none',
+                color: C.text,
+                fontSize: 15,
+                outline: 'none'
+              }}
+            />
+            {searchLoading && <Loader size={16} color={C.primary} className="spin" />}
+          </div>
+        )}
       </div>
 
-      {/* Error Display */}
+      {/* Error Toast */}
       {error && (
         <div style={{ 
-          margin: '16px 20px', 
-          padding: 14, 
-          background: 'rgba(239,68,68,0.1)', 
-          border: '1px solid rgba(239,68,68,0.3)',
-          borderRadius: 12,
+          position: 'fixed',
+          bottom: 100,
+          left: 20,
+          right: 20,
+          padding: 16, 
+          background: 'rgba(239,68,68,0.95)',
+          backdropFilter: 'blur(10px)',
+          borderRadius: 14,
           display: 'flex',
           alignItems: 'center',
-          gap: 10
+          gap: 12,
+          zIndex: 100,
+          boxShadow: '0 10px 40px rgba(239,68,68,0.3)'
         }}>
-          <AlertCircle size={20} color="#ef4444" />
-          <span style={{ color: '#ef4444', fontSize: 14, flex: 1 }}>{error}</span>
-          <button onClick={() => setError('')} style={{ background: 'none', border: 'none', color: '#ef4444', cursor: 'pointer' }}>
+          <AlertCircle size={20} color="#fff" />
+          <span style={{ color: '#fff', fontSize: 14, flex: 1 }}>{error}</span>
+          <button onClick={() => setError('')} style={{ background: 'none', border: 'none', color: '#fff', cursor: 'pointer' }}>
             <X size={18} />
           </button>
         </div>
@@ -315,55 +343,69 @@ export default function GiftCards() {
 
       {/* Country Picker Modal */}
       {showCountryPicker && (
-        <div style={{ 
-          position: 'fixed', 
-          inset: 0, 
-          background: 'rgba(0,0,0,0.8)', 
-          zIndex: 100,
-          display: 'flex',
-          alignItems: 'flex-end'
-        }}>
-          <div style={{ 
-            width: '100%', 
-            maxHeight: '70vh',
-            background: C.bgCard, 
-            borderRadius: '20px 20px 0 0',
-            padding: 20,
-            overflowY: 'auto'
-          }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 }}>
-              <h3 style={{ color: C.text, fontSize: 18, fontWeight: 600 }}>Select Country</h3>
-              <button onClick={() => setShowCountryPicker(false)} style={{ background: 'none', border: 'none', color: C.textMuted, cursor: 'pointer' }}>
-                <X size={24} />
-              </button>
+        <div 
+          style={{ 
+            position: 'fixed', 
+            inset: 0, 
+            background: 'rgba(0,0,0,0.8)', 
+            backdropFilter: 'blur(10px)',
+            zIndex: 100,
+            display: 'flex',
+            alignItems: 'flex-end'
+          }}
+          onClick={() => setShowCountryPicker(false)}
+        >
+          <div 
+            style={{ 
+              width: '100%', 
+              maxHeight: '70vh',
+              background: C.bgCard, 
+              borderRadius: '24px 24px 0 0',
+              padding: 24,
+              overflowY: 'auto'
+            }}
+            onClick={e => e.stopPropagation()}
+          >
+            <div style={{ 
+              width: 40, 
+              height: 4, 
+              background: 'rgba(255,255,255,0.2)', 
+              borderRadius: 2, 
+              margin: '0 auto 20px' 
+            }} />
+            <h3 style={{ color: C.text, fontSize: 18, fontWeight: 600, marginBottom: 20, textAlign: 'center' }}>
+              Select Country
+            </h3>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: 10 }}>
+              {COUNTRIES.map(country => (
+                <button
+                  key={country.code}
+                  onClick={() => { setSelectedCountry(country.code); setShowCountryPicker(false); }}
+                  style={{
+                    padding: 16,
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: 12,
+                    background: selectedCountry === country.code 
+                      ? 'linear-gradient(135deg, rgba(139,92,246,0.2) 0%, rgba(139,92,246,0.1) 100%)'
+                      : 'rgba(255,255,255,0.03)',
+                    border: selectedCountry === country.code 
+                      ? '1px solid rgba(139,92,246,0.4)'
+                      : '1px solid rgba(255,255,255,0.06)',
+                    borderRadius: 14,
+                    cursor: 'pointer'
+                  }}
+                >
+                  <span style={{ fontSize: 28 }}>{country.flag}</span>
+                  <span style={{ color: C.text, fontSize: 14, fontWeight: 500 }}>{country.name}</span>
+                </button>
+              ))}
             </div>
-            {COUNTRIES.map(country => (
-              <button
-                key={country.code}
-                onClick={() => { setSelectedCountry(country.code); setShowCountryPicker(false); }}
-                style={{
-                  width: '100%',
-                  padding: 14,
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: 12,
-                  background: selectedCountry === country.code ? `${C.primary}20` : 'transparent',
-                  border: 'none',
-                  borderRadius: 10,
-                  cursor: 'pointer',
-                  marginBottom: 4
-                }}
-              >
-                <span style={{ fontSize: 24 }}>{country.flag}</span>
-                <span style={{ color: C.text, fontSize: 15, flex: 1, textAlign: 'left' }}>{country.name}</span>
-                {selectedCountry === country.code && <Check size={20} color={C.primary} />}
-              </button>
-            ))}
           </div>
         </div>
       )}
 
-      <div style={{ padding: 20 }}>
+      <div style={{ padding: '0 20px' }}>
         {/* BROWSE STEP */}
         {step === 'browse' && (
           <>
@@ -373,165 +415,198 @@ export default function GiftCards() {
               style={{
                 width: '100%',
                 padding: 14,
-                background: C.bgCard,
-                border: `1px solid ${C.border}`,
-                borderRadius: 12,
+                background: 'rgba(255,255,255,0.03)',
+                border: '1px solid rgba(255,255,255,0.06)',
+                borderRadius: 14,
                 display: 'flex',
                 alignItems: 'center',
                 gap: 12,
                 cursor: 'pointer',
-                marginBottom: 16
+                marginBottom: 20
               }}
             >
-              <Globe size={20} color={C.primary} />
-              <span style={{ fontSize: 24 }}>{selectedCountryData?.flag}</span>
-              <span style={{ color: C.text, flex: 1, textAlign: 'left', fontWeight: 500 }}>
+              <span style={{ fontSize: 26 }}>{selectedCountryData?.flag}</span>
+              <span style={{ color: C.text, flex: 1, textAlign: 'left', fontWeight: 500, fontSize: 15 }}>
                 {selectedCountryData?.name}
               </span>
-              <ChevronRight size={20} color={C.textMuted} />
+              <ChevronDown size={20} color={C.textMuted} />
             </button>
 
-            {/* Search */}
+            {/* Category Tabs */}
             <div style={{ 
               display: 'flex', 
-              alignItems: 'center', 
-              gap: 12, 
-              padding: 14, 
-              background: C.bgCard, 
-              border: `1px solid ${C.border}`,
-              borderRadius: 12,
-              marginBottom: 20
+              gap: 8, 
+              overflowX: 'auto', 
+              paddingBottom: 16,
+              marginBottom: 8,
+              msOverflowStyle: 'none',
+              scrollbarWidth: 'none'
             }}>
-              <Search size={20} color={C.textMuted} />
-              <input
-                value={searchQuery}
-                onChange={e => setSearchQuery(e.target.value)}
-                placeholder="Search Amazon, Steam, Netflix..."
-                style={{
-                  flex: 1,
-                  background: 'none',
-                  border: 'none',
-                  color: C.text,
-                  fontSize: 15,
-                  outline: 'none'
-                }}
-              />
-              {searchLoading && <Loader size={18} color={C.primary} style={{ animation: 'spin 1s linear infinite' }} />}
+              {CATEGORIES.map(cat => {
+                const Icon = cat.icon;
+                const isActive = selectedCategory === cat.id;
+                return (
+                  <button
+                    key={cat.id}
+                    onClick={() => setSelectedCategory(cat.id)}
+                    style={{
+                      padding: '10px 16px',
+                      background: isActive 
+                        ? 'linear-gradient(135deg, #8B5CF6 0%, #A855F7 100%)'
+                        : 'rgba(255,255,255,0.03)',
+                      border: isActive ? 'none' : '1px solid rgba(255,255,255,0.06)',
+                      borderRadius: 12,
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: 8,
+                      cursor: 'pointer',
+                      whiteSpace: 'nowrap',
+                      transition: 'all 0.2s'
+                    }}
+                  >
+                    <Icon size={16} color={isActive ? '#fff' : C.textMuted} />
+                    <span style={{ 
+                      color: isActive ? '#fff' : C.textMuted, 
+                      fontSize: 13, 
+                      fontWeight: isActive ? 600 : 500 
+                    }}>
+                      {cat.name}
+                    </span>
+                  </button>
+                );
+              })}
             </div>
 
             {/* Products Grid */}
             {searchLoading && products.length === 0 ? (
               <div style={{ textAlign: 'center', padding: 60 }}>
-                <Loader size={32} color={C.primary} style={{ animation: 'spin 1s linear infinite' }} />
-                <p style={{ color: C.textMuted, marginTop: 12 }}>Loading gift cards...</p>
+                <div style={{
+                  width: 50,
+                  height: 50,
+                  borderRadius: 16,
+                  background: 'linear-gradient(135deg, rgba(139,92,246,0.2) 0%, rgba(139,92,246,0.1) 100%)',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  margin: '0 auto 16px'
+                }}>
+                  <Loader size={24} color={C.primary} className="spin" />
+                </div>
+                <p style={{ color: C.textMuted }}>Loading gift cards...</p>
               </div>
-            ) : products.length === 0 ? (
+            ) : filteredProducts.length === 0 ? (
               <div style={{ textAlign: 'center', padding: 60 }}>
                 <Gift size={48} color={C.textMuted} style={{ marginBottom: 12 }} />
                 <p style={{ color: C.textMuted }}>No gift cards found</p>
               </div>
             ) : (
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: 12 }}>
-                {products.map(product => (
-                  <button
-                    key={product.productId}
-                    onClick={() => handleProductSelect(product)}
-                    style={{
-                      background: C.bgCard,
-                      border: `1px solid ${C.border}`,
-                      borderRadius: 14,
-                      padding: 12,
-                      cursor: 'pointer',
-                      textAlign: 'center',
-                      transition: 'all 0.2s'
-                    }}
-                  >
-                    {/* Brand Logo */}
-                    <div style={{
-                      width: '100%',
-                      height: 70,
-                      borderRadius: 10,
-                      marginBottom: 10,
-                      overflow: 'hidden',
-                      background: '#fff',
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'center'
-                    }}>
-                      {product.logoUrls?.[0] ? (
-                        <img 
-                          src={product.logoUrls[0]} 
-                          alt={product.productName}
-                          style={{ 
-                            maxWidth: '100%', 
-                            maxHeight: '100%',
-                            objectFit: 'contain'
-                          }}
-                          onError={(e) => {
-                            e.target.style.display = 'none';
-                            e.target.nextSibling.style.display = 'flex';
-                          }}
-                        />
-                      ) : null}
-                      <div style={{ 
-                        display: product.logoUrls?.[0] ? 'none' : 'flex',
+                {filteredProducts.map((product, idx) => {
+                  const brandStyle = getBrandStyle(product.productName);
+                  const minPrice = product.pricesNGN?.[0]?.priceNGN || product.minPriceNGN;
+                  
+                  return (
+                    <button
+                      key={product.productId}
+                      onClick={() => {
+                        setSelectedProduct(product);
+                        setStep('details');
+                      }}
+                      style={{
+                        background: C.bgCard,
+                        border: '1px solid rgba(255,255,255,0.06)',
+                        borderRadius: 16,
+                        padding: 0,
+                        cursor: 'pointer',
+                        textAlign: 'left',
+                        overflow: 'hidden',
+                        transition: 'transform 0.2s, box-shadow 0.2s',
+                        animation: `fadeIn 0.3s ease ${idx * 0.03}s both`
+                      }}
+                    >
+                      {/* Card Header with Brand Color */}
+                      <div style={{
+                        height: 80,
+                        background: brandStyle.bg,
+                        display: 'flex',
                         alignItems: 'center',
                         justifyContent: 'center',
-                        width: '100%',
-                        height: '100%',
-                        background: `${C.primary}15`
+                        position: 'relative',
+                        overflow: 'hidden'
                       }}>
-                        <Gift size={28} color={C.primary} />
+                        {/* Decorative circles */}
+                        <div style={{
+                          position: 'absolute',
+                          top: -20,
+                          right: -20,
+                          width: 60,
+                          height: 60,
+                          borderRadius: '50%',
+                          background: 'rgba(255,255,255,0.1)'
+                        }} />
+                        <div style={{
+                          position: 'absolute',
+                          bottom: -30,
+                          left: -30,
+                          width: 80,
+                          height: 80,
+                          borderRadius: '50%',
+                          background: 'rgba(255,255,255,0.05)'
+                        }} />
+                        
+                        {product.logoUrls?.[0] ? (
+                          <img 
+                            src={product.logoUrls[0]} 
+                            alt={product.productName}
+                            style={{ 
+                              maxWidth: '60%', 
+                              maxHeight: 50,
+                              objectFit: 'contain',
+                              position: 'relative',
+                              zIndex: 1
+                            }}
+                            onError={(e) => { e.target.style.display = 'none'; }}
+                          />
+                        ) : (
+                          <Gift size={32} color={brandStyle.text} />
+                        )}
                       </div>
-                    </div>
 
-                    {/* Product Name */}
-                    <p style={{ 
-                      color: C.text, 
-                      fontSize: 12, 
-                      fontWeight: 600, 
-                      marginBottom: 6,
-                      overflow: 'hidden',
-                      textOverflow: 'ellipsis',
-                      whiteSpace: 'nowrap'
-                    }}>
-                      {product.productName}
-                    </p>
-
-                    {/* Price Range */}
-                    <p style={{ color: C.textMuted, fontSize: 11 }}>
-                      {product.denominationType === 'FIXED' && product.fixedRecipientDenominations ? (
-                        <>
-                          {getCurrencySymbol(product.recipientCurrencyCode)}
-                          {Math.min(...product.fixedRecipientDenominations)} - {getCurrencySymbol(product.recipientCurrencyCode)}
-                          {Math.max(...product.fixedRecipientDenominations)}
-                        </>
-                      ) : (
-                        <>
-                          {getCurrencySymbol(product.recipientCurrencyCode)}
-                          {product.minRecipientDenomination} - {getCurrencySymbol(product.recipientCurrencyCode)}
-                          {product.maxRecipientDenomination}
-                        </>
-                      )}
-                    </p>
-
-                    {/* Discount Badge */}
-                    {product.discountPercentage > 0 && (
-                      <span style={{
-                        display: 'inline-block',
-                        marginTop: 6,
-                        padding: '3px 8px',
-                        background: 'rgba(16,185,129,0.15)',
-                        color: C.success,
-                        fontSize: 10,
-                        fontWeight: 600,
-                        borderRadius: 6
-                      }}>
-                        {product.discountPercentage}% OFF
-                      </span>
-                    )}
-                  </button>
-                ))}
+                      {/* Card Body */}
+                      <div style={{ padding: 14 }}>
+                        <p style={{ 
+                          color: C.text, 
+                          fontSize: 13, 
+                          fontWeight: 600, 
+                          marginBottom: 8,
+                          overflow: 'hidden',
+                          textOverflow: 'ellipsis',
+                          whiteSpace: 'nowrap'
+                        }}>
+                          {product.productName}
+                        </p>
+                        
+                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                          <span style={{ color: C.textMuted, fontSize: 12 }}>
+                            From {formatNaira(minPrice)}
+                          </span>
+                          {product.discountPercentage > 0 && (
+                            <span style={{
+                              padding: '3px 8px',
+                              background: 'rgba(16,185,129,0.15)',
+                              color: C.success,
+                              fontSize: 10,
+                              fontWeight: 600,
+                              borderRadius: 6
+                            }}>
+                              {product.discountPercentage}% OFF
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                    </button>
+                  );
+                })}
               </div>
             )}
           </>
@@ -539,65 +614,84 @@ export default function GiftCards() {
 
         {/* DETAILS STEP */}
         {step === 'details' && selectedProduct && (
-          <>
-            {/* Product Card */}
+          <div style={{ paddingTop: 10 }}>
+            {/* Product Hero */}
             <div style={{ 
-              background: C.bgCard, 
-              border: `1px solid ${C.border}`, 
-              borderRadius: 16, 
-              padding: 20, 
-              marginBottom: 20,
-              textAlign: 'center'
+              background: getBrandStyle(selectedProduct.productName).bg,
+              borderRadius: 20,
+              padding: 30,
+              textAlign: 'center',
+              marginBottom: 24,
+              position: 'relative',
+              overflow: 'hidden'
             }}>
-              {/* Logo */}
+              {/* Decorative elements */}
               <div style={{
-                width: 100,
-                height: 100,
-                borderRadius: 16,
-                margin: '0 auto 16px',
-                overflow: 'hidden',
-                background: '#fff',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center'
+                position: 'absolute',
+                top: -50,
+                right: -50,
+                width: 150,
+                height: 150,
+                borderRadius: '50%',
+                background: 'rgba(255,255,255,0.1)'
+              }} />
+              <div style={{
+                position: 'absolute',
+                bottom: -60,
+                left: -60,
+                width: 180,
+                height: 180,
+                borderRadius: '50%',
+                background: 'rgba(255,255,255,0.05)'
+              }} />
+              
+              {selectedProduct.logoUrls?.[0] ? (
+                <img 
+                  src={selectedProduct.logoUrls[0]} 
+                  alt={selectedProduct.productName}
+                  style={{ 
+                    maxWidth: '50%', 
+                    maxHeight: 80,
+                    objectFit: 'contain',
+                    marginBottom: 16,
+                    position: 'relative',
+                    zIndex: 1
+                  }}
+                />
+              ) : (
+                <Gift size={48} color="#fff" style={{ marginBottom: 16 }} />
+              )}
+              
+              <h2 style={{ 
+                fontSize: 20, 
+                fontWeight: 700, 
+                color: '#fff', 
+                marginBottom: 4,
+                position: 'relative',
+                zIndex: 1
               }}>
-                {selectedProduct.logoUrls?.[0] ? (
-                  <img 
-                    src={selectedProduct.logoUrls[0]} 
-                    alt={selectedProduct.productName}
-                    style={{ maxWidth: '90%', maxHeight: '90%', objectFit: 'contain' }}
-                  />
-                ) : (
-                  <Gift size={40} color={C.primary} />
-                )}
-              </div>
-
-              <h2 style={{ fontSize: 18, fontWeight: 700, color: C.text, marginBottom: 8 }}>
                 {selectedProduct.productName}
               </h2>
-              <p style={{ color: C.textMuted, fontSize: 13 }}>
-                {selectedProduct.brand?.brandName} • {selectedProduct.country?.name}
+              <p style={{ 
+                color: 'rgba(255,255,255,0.7)', 
+                fontSize: 13,
+                position: 'relative',
+                zIndex: 1
+              }}>
+                {selectedProduct.country?.name}
               </p>
-              
-              {selectedProduct.discountPercentage > 0 && (
-                <span style={{
-                  display: 'inline-block',
-                  marginTop: 10,
-                  padding: '6px 12px',
-                  background: 'rgba(16,185,129,0.15)',
-                  color: C.success,
-                  fontSize: 12,
-                  fontWeight: 600,
-                  borderRadius: 8
-                }}>
-                  🎉 {selectedProduct.discountPercentage}% Discount Applied
-                </span>
-              )}
             </div>
 
             {/* Amount Selection */}
-            <div style={{ marginBottom: 20 }}>
-              <h3 style={{ fontSize: 15, fontWeight: 600, color: C.text, marginBottom: 12 }}>
+            <div style={{ marginBottom: 24 }}>
+              <h3 style={{ 
+                fontSize: 14, 
+                fontWeight: 600, 
+                color: C.textMuted, 
+                marginBottom: 14,
+                textTransform: 'uppercase',
+                letterSpacing: '0.5px'
+              }}>
                 Select Amount
               </h3>
 
@@ -605,23 +699,34 @@ export default function GiftCards() {
                 <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 10 }}>
                   {selectedProduct.fixedRecipientDenominations.map((amount, index) => {
                     const priceNGN = getPriceNGN(selectedProduct, amount, index);
+                    const isSelected = selectedAmount === amount;
+                    
                     return (
                       <button
                         key={amount}
-                        onClick={() => handleDenominationSelect(amount, index)}
+                        onClick={() => {
+                          setSelectedAmount(amount);
+                          setSelectedIndex(index);
+                          setCustomAmount('');
+                        }}
                         style={{
-                          padding: 14,
-                          borderRadius: 12,
-                          background: selectedAmount === amount ? `${C.primary}20` : C.bgCard,
-                          border: `2px solid ${selectedAmount === amount ? C.primary : C.border}`,
+                          padding: 16,
+                          borderRadius: 14,
+                          background: isSelected 
+                            ? 'linear-gradient(135deg, rgba(139,92,246,0.2) 0%, rgba(139,92,246,0.1) 100%)'
+                            : 'rgba(255,255,255,0.03)',
+                          border: isSelected 
+                            ? '2px solid rgba(139,92,246,0.5)'
+                            : '1px solid rgba(255,255,255,0.06)',
                           cursor: 'pointer',
-                          textAlign: 'center'
+                          textAlign: 'center',
+                          transition: 'all 0.2s'
                         }}
                       >
                         <p style={{ 
-                          color: selectedAmount === amount ? C.primary : C.text, 
+                          color: isSelected ? C.primary : C.text, 
                           fontWeight: 700, 
-                          fontSize: 16,
+                          fontSize: 18,
                           marginBottom: 4
                         }}>
                           {getCurrencySymbol(selectedProduct.recipientCurrencyCode)}{amount}
@@ -634,17 +739,18 @@ export default function GiftCards() {
                   })}
                 </div>
               ) : (
+                // RANGE input
                 <div>
                   <div style={{
                     display: 'flex',
                     alignItems: 'center',
                     gap: 12,
-                    padding: 14,
-                    background: C.bgCard,
-                    border: `1px solid ${C.border}`,
-                    borderRadius: 12
+                    padding: 16,
+                    background: 'rgba(255,255,255,0.03)',
+                    border: '1px solid rgba(255,255,255,0.06)',
+                    borderRadius: 14
                   }}>
-                    <span style={{ color: C.textMuted, fontSize: 16, fontWeight: 600 }}>
+                    <span style={{ color: C.textMuted, fontSize: 18, fontWeight: 600 }}>
                       {getCurrencySymbol(selectedProduct.recipientCurrencyCode)}
                     </span>
                     <input
@@ -653,59 +759,54 @@ export default function GiftCards() {
                       onChange={e => {
                         setCustomAmount(e.target.value);
                         setSelectedAmount(null);
-                        setSelectedDenominationIndex(null);
+                        setSelectedIndex(null);
                       }}
                       placeholder={`${selectedProduct.minRecipientDenomination} - ${selectedProduct.maxRecipientDenomination}`}
-                      min={selectedProduct.minRecipientDenomination}
-                      max={selectedProduct.maxRecipientDenomination}
                       style={{
                         flex: 1,
                         background: 'none',
                         border: 'none',
                         color: C.text,
-                        fontSize: 18,
+                        fontSize: 20,
                         fontWeight: 600,
                         outline: 'none'
                       }}
                     />
                   </div>
-                  <p style={{ color: C.textMuted, fontSize: 12, marginTop: 8 }}>
-                    Min: {getCurrencySymbol(selectedProduct.recipientCurrencyCode)}{selectedProduct.minRecipientDenomination} • 
-                    Max: {getCurrencySymbol(selectedProduct.recipientCurrencyCode)}{selectedProduct.maxRecipientDenomination}
-                  </p>
                   {customAmount && (
-                    <p style={{ color: C.primary, fontSize: 14, fontWeight: 600, marginTop: 8 }}>
+                    <p style={{ color: C.textMuted, fontSize: 13, marginTop: 10, textAlign: 'right' }}>
                       ≈ {formatNaira(getPriceNGN(selectedProduct, parseFloat(customAmount), null))}
                     </p>
                   )}
-                  {/* Exchange rate indicator */}
-                  <p style={{ color: C.textMuted, fontSize: 10, marginTop: 6, opacity: 0.7 }}>
-                    Rate: ₦{exchangeRate.toLocaleString()}/USD • {markup}% markup
-                  </p>
                 </div>
               )}
             </div>
 
-            {/* Recipient Details */}
-            <div style={{ marginBottom: 20 }}>
-              <h3 style={{ fontSize: 15, fontWeight: 600, color: C.text, marginBottom: 12 }}>
+            {/* Recipient Email */}
+            <div style={{ marginBottom: 24 }}>
+              <h3 style={{ 
+                fontSize: 14, 
+                fontWeight: 600, 
+                color: C.textMuted, 
+                marginBottom: 14,
+                textTransform: 'uppercase',
+                letterSpacing: '0.5px'
+              }}>
                 Delivery Details
               </h3>
-
-              <div style={{ marginBottom: 12 }}>
-                <label style={{ display: 'block', color: C.textMuted, fontSize: 12, marginBottom: 6 }}>
+              
+              <div style={{
+                padding: 16,
+                background: 'rgba(255,255,255,0.03)',
+                border: '1px solid rgba(255,255,255,0.06)',
+                borderRadius: 14,
+                marginBottom: 12
+              }}>
+                <label style={{ color: C.textMuted, fontSize: 12, marginBottom: 8, display: 'block' }}>
                   Recipient Email *
                 </label>
-                <div style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: 12,
-                  padding: 14,
-                  background: C.bgCard,
-                  border: `1px solid ${C.border}`,
-                  borderRadius: 12
-                }}>
-                  <Mail size={20} color={C.textMuted} />
+                <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                  <Mail size={18} color={C.textMuted} />
                   <input
                     type="email"
                     value={recipientEmail}
@@ -723,66 +824,38 @@ export default function GiftCards() {
                 </div>
               </div>
 
-              <div style={{ marginBottom: 12 }}>
-                <label style={{ display: 'block', color: C.textMuted, fontSize: 12, marginBottom: 6 }}>
-                  Recipient Phone (Optional)
-                </label>
-                <div style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: 12,
-                  padding: 14,
-                  background: C.bgCard,
-                  border: `1px solid ${C.border}`,
-                  borderRadius: 12
-                }}>
-                  <Phone size={20} color={C.textMuted} />
-                  <input
-                    type="tel"
-                    value={recipientPhone}
-                    onChange={e => setRecipientPhone(e.target.value)}
-                    placeholder="+1234567890"
-                    style={{
-                      flex: 1,
-                      background: 'none',
-                      border: 'none',
-                      color: C.text,
-                      fontSize: 15,
-                      outline: 'none'
-                    }}
-                  />
-                </div>
-              </div>
-
-              <div>
-                <label style={{ display: 'block', color: C.textMuted, fontSize: 12, marginBottom: 6 }}>
-                  Sender Name (Optional)
+              <div style={{
+                padding: 16,
+                background: 'rgba(255,255,255,0.03)',
+                border: '1px solid rgba(255,255,255,0.06)',
+                borderRadius: 14
+              }}>
+                <label style={{ color: C.textMuted, fontSize: 12, marginBottom: 8, display: 'block' }}>
+                  Your Name (optional)
                 </label>
                 <input
                   value={senderName}
                   onChange={e => setSenderName(e.target.value)}
-                  placeholder={user?.name || 'Your name'}
+                  placeholder="Gift from..."
                   style={{
                     width: '100%',
-                    padding: 14,
-                    background: C.bgCard,
-                    border: `1px solid ${C.border}`,
-                    borderRadius: 12,
+                    background: 'none',
+                    border: 'none',
                     color: C.text,
                     fontSize: 15,
-                    boxSizing: 'border-box'
+                    outline: 'none'
                   }}
                 />
               </div>
             </div>
 
-            {/* Price Summary */}
+            {/* Summary & Purchase Button */}
             {(selectedAmount || customAmount) && (
-              <div style={{ 
-                background: C.bgCard, 
-                border: `1px solid ${C.border}`, 
-                borderRadius: 14, 
-                padding: 16,
+              <div style={{
+                background: 'rgba(255,255,255,0.03)',
+                border: '1px solid rgba(255,255,255,0.06)',
+                borderRadius: 16,
+                padding: 20,
                 marginBottom: 20
               }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 10 }}>
@@ -792,35 +865,25 @@ export default function GiftCards() {
                     {selectedAmount || customAmount}
                   </span>
                 </div>
-                {markup > 0 && (
-                  <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 10 }}>
-                    <span style={{ color: C.textMuted }}>Service Fee ({markup}%)</span>
-                    <span style={{ color: C.textMuted }}>Included</span>
-                  </div>
-                )}
-                <div style={{ 
-                  display: 'flex', 
-                  justifyContent: 'space-between', 
-                  paddingTop: 10, 
-                  borderTop: `1px solid ${C.border}` 
-                }}>
-                  <span style={{ color: C.text, fontWeight: 600 }}>You Pay</span>
-                  <span style={{ color: C.primary, fontWeight: 700, fontSize: 18 }}>
-                    {formatNaira(getPriceNGN(selectedProduct, selectedAmount || parseFloat(customAmount), selectedDenominationIndex))}
+                <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                  <span style={{ color: C.textMuted }}>You Pay</span>
+                  <span style={{ color: C.success, fontWeight: 700, fontSize: 18 }}>
+                    {formatNaira(getPriceNGN(selectedProduct, selectedAmount || parseFloat(customAmount), selectedIndex))}
                   </span>
                 </div>
               </div>
             )}
 
-            {/* Purchase Button */}
             <button
               onClick={handlePurchase}
               disabled={loading || (!selectedAmount && !customAmount) || !recipientEmail}
               style={{
                 width: '100%',
-                padding: 16,
-                borderRadius: 14,
-                background: (selectedAmount || customAmount) && recipientEmail ? C.grad1 : C.border,
+                padding: 18,
+                borderRadius: 16,
+                background: (selectedAmount || customAmount) && recipientEmail
+                  ? 'linear-gradient(135deg, #8B5CF6 0%, #A855F7 100%)'
+                  : 'rgba(255,255,255,0.05)',
                 border: 'none',
                 color: '#fff',
                 fontSize: 16,
@@ -830,12 +893,16 @@ export default function GiftCards() {
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'center',
-                gap: 10
+                gap: 10,
+                boxShadow: (selectedAmount || customAmount) && recipientEmail
+                  ? '0 10px 40px rgba(139,92,246,0.3)'
+                  : 'none',
+                transition: 'all 0.2s'
               }}
             >
               {loading ? (
                 <>
-                  <Loader size={20} style={{ animation: 'spin 1s linear infinite' }} />
+                  <Loader size={20} className="spin" />
                   Processing...
                 </>
               ) : (
@@ -845,140 +912,159 @@ export default function GiftCards() {
                 </>
               )}
             </button>
-          </>
+          </div>
         )}
 
         {/* SUCCESS STEP */}
         {step === 'success' && purchaseResult && (
-          <div style={{ textAlign: 'center' }}>
-            {/* Success Icon */}
+          <div style={{ paddingTop: 20, textAlign: 'center' }}>
+            {/* Success Animation */}
             <div style={{ 
-              width: 80, 
-              height: 80, 
-              borderRadius: 20, 
-              background: 'rgba(16,185,129,0.15)', 
+              width: 90, 
+              height: 90, 
+              borderRadius: 24, 
+              background: 'linear-gradient(135deg, rgba(16,185,129,0.2) 0%, rgba(16,185,129,0.1) 100%)',
               display: 'flex', 
               alignItems: 'center', 
               justifyContent: 'center',
-              margin: '0 auto 20px'
+              margin: '0 auto 24px',
+              border: '2px solid rgba(16,185,129,0.3)'
             }}>
-              <Check size={40} color={C.success} />
+              <Check size={44} color={C.success} strokeWidth={3} />
             </div>
 
-            <h2 style={{ fontSize: 22, fontWeight: 700, color: C.text, marginBottom: 8 }}>
-              Purchase Successful! 🎉
+            <h2 style={{ fontSize: 24, fontWeight: 700, color: C.text, marginBottom: 8 }}>
+              Purchase Complete! 🎉
             </h2>
-            <p style={{ color: C.textMuted, fontSize: 14, marginBottom: 24 }}>
-              Your gift card has been sent to {purchaseResult.recipientEmail}
+            <p style={{ color: C.textMuted, fontSize: 14, marginBottom: 30 }}>
+              Gift card sent to {purchaseResult.recipientEmail}
             </p>
 
-            {/* Gift Card Details */}
+            {/* Gift Card Preview */}
             <div style={{ 
-              background: C.bgCard, 
-              border: `1px solid ${C.border}`, 
-              borderRadius: 16, 
-              padding: 20, 
-              textAlign: 'left',
-              marginBottom: 20
+              background: getBrandStyle(purchaseResult.productName).bg,
+              borderRadius: 20,
+              padding: 24,
+              marginBottom: 24,
+              position: 'relative',
+              overflow: 'hidden'
             }}>
-              <h3 style={{ fontSize: 15, fontWeight: 600, color: C.text, marginBottom: 16 }}>
-                Gift Card Details
-              </h3>
+              <div style={{
+                position: 'absolute',
+                top: -30,
+                right: -30,
+                width: 100,
+                height: 100,
+                borderRadius: '50%',
+                background: 'rgba(255,255,255,0.1)'
+              }} />
+              
+              <p style={{ color: 'rgba(255,255,255,0.7)', fontSize: 13, marginBottom: 8 }}>
+                {purchaseResult.productName}
+              </p>
+              <p style={{ color: '#fff', fontSize: 32, fontWeight: 700 }}>
+                {purchaseResult.amount} {purchaseResult.currency}
+              </p>
+            </div>
 
-              <div style={{ marginBottom: 16 }}>
-                <p style={{ color: C.textMuted, fontSize: 12, marginBottom: 4 }}>Product</p>
-                <p style={{ color: C.text, fontWeight: 600 }}>{purchaseResult.productName}</p>
-              </div>
-
-              <div style={{ marginBottom: 16 }}>
-                <p style={{ color: C.textMuted, fontSize: 12, marginBottom: 4 }}>Value</p>
-                <p style={{ color: C.success, fontWeight: 700, fontSize: 20 }}>
-                  {purchaseResult.amount} {purchaseResult.currency}
-                </p>
-              </div>
-
-              {purchaseResult.cardNumber && (
-                <div style={{ marginBottom: 16 }}>
-                  <p style={{ color: C.textMuted, fontSize: 12, marginBottom: 4 }}>Card Number</p>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                    <code style={{ 
-                      flex: 1, 
-                      padding: 10, 
-                      background: C.bg, 
-                      borderRadius: 8, 
-                      fontSize: 14, 
-                      color: C.primary,
-                      fontFamily: 'monospace'
-                    }}>
-                      {purchaseResult.cardNumber}
-                    </code>
-                    <button
-                      onClick={() => copyToClipboard(purchaseResult.cardNumber, 'card')}
-                      style={{ 
-                        padding: 10, 
-                        background: copiedField === 'card' ? C.success : C.bgGlass, 
-                        border: 'none', 
-                        borderRadius: 8, 
-                        cursor: 'pointer',
-                        color: copiedField === 'card' ? '#fff' : C.text
-                      }}
-                    >
-                      {copiedField === 'card' ? <Check size={18} /> : <Copy size={18} />}
-                    </button>
-                  </div>
-                </div>
-              )}
-
-              {purchaseResult.pinCode && (
-                <div style={{ marginBottom: 16 }}>
-                  <p style={{ color: C.textMuted, fontSize: 12, marginBottom: 4 }}>PIN Code</p>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                    <code style={{ 
-                      flex: 1, 
-                      padding: 10, 
-                      background: C.bg, 
-                      borderRadius: 8, 
-                      fontSize: 14, 
-                      color: C.primary,
-                      fontFamily: 'monospace'
-                    }}>
-                      {purchaseResult.pinCode}
-                    </code>
-                    <button
-                      onClick={() => copyToClipboard(purchaseResult.pinCode, 'pin')}
-                      style={{ 
-                        padding: 10, 
-                        background: copiedField === 'pin' ? C.success : C.bgGlass, 
-                        border: 'none', 
-                        borderRadius: 8, 
-                        cursor: 'pointer',
-                        color: copiedField === 'pin' ? '#fff' : C.text
-                      }}
-                    >
-                      {copiedField === 'pin' ? <Check size={18} /> : <Copy size={18} />}
-                    </button>
-                  </div>
-                </div>
-              )}
-
-              <div style={{ marginBottom: 16 }}>
-                <p style={{ color: C.textMuted, fontSize: 12, marginBottom: 4 }}>Reference</p>
-                <p style={{ color: C.text, fontSize: 13, fontFamily: 'monospace' }}>{purchaseResult.reference}</p>
-              </div>
-
+            {/* Card Details */}
+            {(purchaseResult.cardNumber || purchaseResult.pinCode) && (
               <div style={{ 
-                background: 'rgba(59,130,246,0.1)', 
-                borderRadius: 10, 
-                padding: 12,
-                display: 'flex',
-                alignItems: 'center',
-                gap: 10
+                background: C.bgCard, 
+                border: '1px solid rgba(255,255,255,0.06)', 
+                borderRadius: 16, 
+                padding: 20, 
+                textAlign: 'left',
+                marginBottom: 24
               }}>
-                <Mail size={18} color="#3b82f6" />
-                <p style={{ color: C.text, fontSize: 13 }}>
-                  Details also sent to <strong>{purchaseResult.recipientEmail}</strong>
-                </p>
+                <h3 style={{ fontSize: 14, fontWeight: 600, color: C.textMuted, marginBottom: 16 }}>
+                  REDEMPTION CODES
+                </h3>
+
+                {purchaseResult.cardNumber && (
+                  <div style={{ marginBottom: 16 }}>
+                    <p style={{ color: C.textMuted, fontSize: 11, marginBottom: 6 }}>Card Number</p>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                      <code style={{ 
+                        flex: 1, 
+                        padding: 12, 
+                        background: 'rgba(139,92,246,0.1)', 
+                        borderRadius: 10, 
+                        fontSize: 14, 
+                        color: C.primary,
+                        fontFamily: 'monospace',
+                        letterSpacing: '1px'
+                      }}>
+                        {purchaseResult.cardNumber}
+                      </code>
+                      <button
+                        onClick={() => copyToClipboard(purchaseResult.cardNumber, 'card')}
+                        style={{ 
+                          padding: 12, 
+                          background: copiedField === 'card' ? C.success : 'rgba(255,255,255,0.05)', 
+                          border: 'none', 
+                          borderRadius: 10, 
+                          cursor: 'pointer',
+                          color: copiedField === 'card' ? '#fff' : C.text,
+                          transition: 'all 0.2s'
+                        }}
+                      >
+                        {copiedField === 'card' ? <Check size={18} /> : <Copy size={18} />}
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {purchaseResult.pinCode && (
+                  <div>
+                    <p style={{ color: C.textMuted, fontSize: 11, marginBottom: 6 }}>PIN Code</p>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                      <code style={{ 
+                        flex: 1, 
+                        padding: 12, 
+                        background: 'rgba(139,92,246,0.1)', 
+                        borderRadius: 10, 
+                        fontSize: 14, 
+                        color: C.primary,
+                        fontFamily: 'monospace',
+                        letterSpacing: '1px'
+                      }}>
+                        {purchaseResult.pinCode}
+                      </code>
+                      <button
+                        onClick={() => copyToClipboard(purchaseResult.pinCode, 'pin')}
+                        style={{ 
+                          padding: 12, 
+                          background: copiedField === 'pin' ? C.success : 'rgba(255,255,255,0.05)', 
+                          border: 'none', 
+                          borderRadius: 10, 
+                          cursor: 'pointer',
+                          color: copiedField === 'pin' ? '#fff' : C.text,
+                          transition: 'all 0.2s'
+                        }}
+                      >
+                        {copiedField === 'pin' ? <Check size={18} /> : <Copy size={18} />}
+                      </button>
+                    </div>
+                  </div>
+                )}
               </div>
+            )}
+
+            {/* Info Banner */}
+            <div style={{ 
+              background: 'rgba(59,130,246,0.1)', 
+              borderRadius: 14, 
+              padding: 16,
+              display: 'flex',
+              alignItems: 'center',
+              gap: 12,
+              marginBottom: 24
+            }}>
+              <Mail size={20} color="#3b82f6" />
+              <p style={{ color: C.text, fontSize: 13, textAlign: 'left' }}>
+                Full details also sent to <strong>{purchaseResult.recipientEmail}</strong>
+              </p>
             </div>
 
             {/* Action Buttons */}
@@ -987,10 +1073,10 @@ export default function GiftCards() {
                 onClick={resetForm}
                 style={{
                   flex: 1,
-                  padding: 14,
-                  borderRadius: 12,
-                  background: C.bgCard,
-                  border: `1px solid ${C.border}`,
+                  padding: 16,
+                  borderRadius: 14,
+                  background: 'rgba(255,255,255,0.05)',
+                  border: '1px solid rgba(255,255,255,0.1)',
                   color: C.text,
                   fontSize: 14,
                   fontWeight: 600,
@@ -1003,14 +1089,15 @@ export default function GiftCards() {
                 onClick={() => navigate('/history')}
                 style={{
                   flex: 1,
-                  padding: 14,
-                  borderRadius: 12,
-                  background: C.grad1,
+                  padding: 16,
+                  borderRadius: 14,
+                  background: 'linear-gradient(135deg, #8B5CF6 0%, #A855F7 100%)',
                   border: 'none',
                   color: '#fff',
                   fontSize: 14,
                   fontWeight: 600,
-                  cursor: 'pointer'
+                  cursor: 'pointer',
+                  boxShadow: '0 10px 30px rgba(139,92,246,0.3)'
                 }}
               >
                 View History
@@ -1022,11 +1109,18 @@ export default function GiftCards() {
 
       <BottomNav active="services" onAIClick={() => {}} />
 
-      {/* CSS for spinner animation */}
+      {/* Animations */}
       <style>{`
         @keyframes spin {
           from { transform: rotate(0deg); }
           to { transform: rotate(360deg); }
+        }
+        .spin {
+          animation: spin 1s linear infinite;
+        }
+        @keyframes fadeIn {
+          from { opacity: 0; transform: translateY(10px); }
+          to { opacity: 1; transform: translateY(0); }
         }
       `}</style>
     </div>
