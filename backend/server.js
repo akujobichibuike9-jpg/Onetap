@@ -3580,41 +3580,62 @@ app.get('/api/giftcards/products', auth, async (req, res) => {
     const pricing = await getPricing();
     const markup = pricing.giftcard_markup || 5;
     const { rates, source } = await getExchangeRates();
-    const ngnRate = rates.NGN || 1600;  // This will be admin's manual rate if set
+    const ngnRate = rates.NGN || 1600;
     
-    console.log(`🎁 Gift Cards: Using USD/NGN rate: ₦${ngnRate} (source: ${source})`);
-    
-    // Gift cards are in USD - simple conversion: USD × NGN rate
+    // Process products with CORRECT currency handling
+    // IMPORTANT: Reloadly charges in SENDER currency (usually GBP), not recipient currency (USD)
     const productsWithPrices = products.map(product => {
-      // For FIXED denominations (e.g., $10, $25, $50)
+      const senderCurrency = product.senderCurrencyCode || 'GBP';
+      const recipientCurrency = product.recipientCurrencyCode || 'USD';
+      
+      // Get rate for sender currency (what Reloadly charges us)
+      // rates are relative to USD, so GBP might be 0.74 (meaning 1 USD = 0.74 GBP)
+      const senderCurrencyPerUSD = rates[senderCurrency] || (senderCurrency === 'GBP' ? 0.74 : 1);
+      // To get 1 sender currency in NGN: NGN per USD / sender currency per USD
+      const senderToNGN = ngnRate / senderCurrencyPerUSD;
+      
+      console.log(`🎁 ${product.productName}: Sender=${senderCurrency}, 1 ${senderCurrency} = ₦${senderToNGN.toFixed(2)}`);
+      
+      // For FIXED denominations
       let pricesNGN = null;
       if (product.fixedRecipientDenominations && product.fixedRecipientDenominations.length > 0) {
-        pricesNGN = product.fixedRecipientDenominations.map((amountUSD) => {
-          // Simple: $10 × ₦1600 = ₦16,000
-          const baseNGN = amountUSD * ngnRate;
+        const senderDenoms = product.fixedSenderDenominations || [];
+        
+        pricesNGN = product.fixedRecipientDenominations.map((recipientAmount, index) => {
+          // Get sender amount (what Reloadly charges us)
+          const senderAmount = senderDenoms[index] !== undefined ? senderDenoms[index] : recipientAmount;
+          
+          // Convert sender currency to NGN
+          const baseNGN = senderAmount * senderToNGN;
           const priceNGN = Math.ceil(baseNGN * (1 + markup / 100));
           
           return {
-            amountUSD: amountUSD,
+            amountDisplay: recipientAmount,
+            recipientCurrency: recipientCurrency,
+            senderAmount: senderAmount,
+            senderCurrency: senderCurrency,
             priceNGN: priceNGN
           };
         });
         
-        // Log first price
         if (pricesNGN.length > 0) {
-          console.log(`🎁 ${product.productName}: $${pricesNGN[0].amountUSD} × ₦${ngnRate} + ${markup}% = ₦${pricesNGN[0].priceNGN}`);
+          const p = pricesNGN[0];
+          console.log(`🎁 ${product.productName}: ${p.senderCurrency} ${p.senderAmount} × ₦${senderToNGN.toFixed(0)} + ${markup}% = ₦${p.priceNGN}`);
         }
       }
       
-      // For RANGE products (e.g., $1 - $100)
+      // For RANGE products
       let minPriceNGN = null;
       let maxPriceNGN = null;
       
-      if (product.minRecipientDenomination) {
-        minPriceNGN = Math.ceil(product.minRecipientDenomination * ngnRate * (1 + markup / 100));
+      const minSender = product.minSenderDenomination || product.minRecipientDenomination;
+      const maxSender = product.maxSenderDenomination || product.maxRecipientDenomination;
+      
+      if (minSender) {
+        minPriceNGN = Math.ceil(minSender * senderToNGN * (1 + markup / 100));
       }
-      if (product.maxRecipientDenomination) {
-        maxPriceNGN = Math.ceil(product.maxRecipientDenomination * ngnRate * (1 + markup / 100));
+      if (maxSender) {
+        maxPriceNGN = Math.ceil(maxSender * senderToNGN * (1 + markup / 100));
       }
       
       return {
@@ -3622,6 +3643,8 @@ app.get('/api/giftcards/products', auth, async (req, res) => {
         pricesNGN,
         minPriceNGN,
         maxPriceNGN,
+        senderCurrency,
+        senderToNGN: Math.round(senderToNGN),
         exchangeRate: ngnRate,
         rateSource: source,
         markup
@@ -3650,24 +3673,33 @@ app.get('/api/giftcards/products/:productId', auth, async (req, res) => {
     
     // Get markup and exchange rates
     const pricing = await getPricing();
-    const markup = pricing.giftcard_markup || 0;
+    const markup = pricing.giftcard_markup || 5;
     const { rates, source } = await getExchangeRates();
     const ngnRate = rates.NGN || 1600;
-    const senderCurrency = product.senderCurrencyCode || 'USD';
+    
+    const senderCurrency = product.senderCurrencyCode || 'GBP';
+    const recipientCurrency = product.recipientCurrencyCode || 'USD';
+    const senderCurrencyPerUSD = rates[senderCurrency] || (senderCurrency === 'GBP' ? 0.74 : 1);
+    const senderToNGN = ngnRate / senderCurrencyPerUSD;
     
     // Calculate NGN prices
     let pricesNGN = null;
-    if (product.fixedSenderDenominations && product.fixedSenderDenominations.length > 0) {
-      pricesNGN = await Promise.all(product.fixedSenderDenominations.map(async (senderAmount, index) => {
-        const ngnBase = await convertToNGN(senderAmount, senderCurrency);
-        const ngnWithMarkup = Math.ceil(ngnBase * (1 + markup / 100));
+    if (product.fixedRecipientDenominations && product.fixedRecipientDenominations.length > 0) {
+      const senderDenoms = product.fixedSenderDenominations || [];
+      
+      pricesNGN = product.fixedRecipientDenominations.map((recipientAmount, index) => {
+        const senderAmount = senderDenoms[index] !== undefined ? senderDenoms[index] : recipientAmount;
+        const baseNGN = senderAmount * senderToNGN;
+        const priceNGN = Math.ceil(baseNGN * (1 + markup / 100));
+        
         return {
-          recipientValue: product.fixedRecipientDenominations[index],
-          senderValue: senderAmount,
+          amountDisplay: recipientAmount,
+          recipientCurrency,
+          senderAmount,
           senderCurrency,
-          priceNGN: ngnWithMarkup
+          priceNGN
         };
-      }));
+      });
     }
     
     res.json({ 
@@ -3675,6 +3707,8 @@ app.get('/api/giftcards/products/:productId', auth, async (req, res) => {
       product: {
         ...product,
         pricesNGN,
+        senderCurrency,
+        senderToNGN: Math.round(senderToNGN),
         exchangeRate: ngnRate,
         markup
       },
@@ -3711,7 +3745,7 @@ app.get('/api/giftcards/categories', auth, (req, res) => {
   res.json({ success: true, categories: GIFT_CARD_CATEGORIES });
 });
 
-// Purchase gift card
+// Purchase gift card - FIXED to use sender currency
 app.post('/api/giftcards/purchase', auth, transactionLimiter, checkMaintenance, checkPayments, checkService('giftcards'), async (req, res) => {
   const { productId, amount, recipientEmail, recipientPhone, senderName } = req.body;
   
@@ -3740,21 +3774,35 @@ app.post('/api/giftcards/purchase', auth, transactionLimiter, checkMaintenance, 
     }
 
     const recipientCurrency = product.recipientCurrencyCode || 'USD';
+    const senderCurrency = product.senderCurrencyCode || 'GBP';
     
-    // Validate denomination
+    // Validate denomination and get sender amount (what Reloadly charges us)
+    let senderAmount = null;
+    
     if (product.fixedRecipientDenominations && product.fixedRecipientDenominations.length > 0) {
-      if (!product.fixedRecipientDenominations.includes(amount)) {
+      // FIXED denominations - find matching sender amount
+      const index = product.fixedRecipientDenominations.indexOf(amount);
+      if (index === -1) {
         return res.status(400).json({ 
           error: 'Invalid amount for this product',
           validAmounts: product.fixedRecipientDenominations
         });
       }
+      // Get the corresponding sender amount (what Reloadly charges)
+      senderAmount = product.fixedSenderDenominations ? product.fixedSenderDenominations[index] : amount;
     } else {
       // RANGE denomination - check min/max
       if (amount < product.minRecipientDenomination || amount > product.maxRecipientDenomination) {
         return res.status(400).json({ 
           error: `Amount must be between ${product.minRecipientDenomination} and ${product.maxRecipientDenomination}`
         });
+      }
+      // For range products, calculate sender amount proportionally
+      if (product.minSenderDenomination && product.minRecipientDenomination) {
+        const ratio = product.minSenderDenomination / product.minRecipientDenomination;
+        senderAmount = amount * ratio;
+      } else {
+        senderAmount = amount;
       }
     }
 
@@ -3765,10 +3813,12 @@ app.post('/api/giftcards/purchase', auth, transactionLimiter, checkMaintenance, 
     const { rates, source } = await getExchangeRates();
     const ngnRate = rates.NGN || 1600;
     
-    // Convert RECIPIENT currency to NGN (same calculation as display)
-    const recipCurrencyPerUSD = rates[recipientCurrency] || 1;
-    const oneRecipUnitInNGN = recipientCurrency === 'USD' ? ngnRate : (ngnRate / recipCurrencyPerUSD);
-    const baseNGN = amount * oneRecipUnitInNGN;
+    // IMPORTANT: Convert SENDER currency (what Reloadly charges us) to NGN
+    const senderCurrencyPerUSD = rates[senderCurrency] || (senderCurrency === 'GBP' ? 0.74 : 1);
+    const senderToNGN = ngnRate / senderCurrencyPerUSD;
+    
+    // Calculate cost based on what Reloadly actually charges (sender amount in sender currency)
+    const baseNGN = senderAmount * senderToNGN;
     
     const pricing = await getPricing();
     const markup = pricing.giftcard_markup || 5;
@@ -3790,9 +3840,11 @@ app.post('/api/giftcards/purchase', auth, transactionLimiter, checkMaintenance, 
 
     console.log(`\n🎁 GIFT CARD PURCHASE:`);
     console.log(`🎁 Product: ${product.productName}`);
-    console.log(`🎁 Amount: ${recipientCurrency} ${amount}`);
-    console.log(`🎁 Rate: $1 USD = ₦${ngnRate} (${source})`);
-    console.log(`🎁 Cost: ₦${Math.ceil(baseNGN)} + ${markup}% markup = ₦${totalCost}`);
+    console.log(`🎁 Recipient gets: ${recipientCurrency} ${amount}`);
+    console.log(`🎁 Reloadly charges: ${senderCurrency} ${senderAmount}`);
+    console.log(`🎁 Rate: 1 ${senderCurrency} = ₦${senderToNGN.toFixed(2)} (${source})`);
+    console.log(`🎁 Cost: ₦${Math.ceil(baseNGN)} + ${markup}% = ₦${totalCost}`);
+    console.log(`🎁 Profit: ₦${profit}`);
     console.log(`🎁 Recipient: ${recipientEmail}`);
 
     // Place order with Reloadly
@@ -3816,17 +3868,23 @@ app.post('/api/giftcards/purchase', auth, transactionLimiter, checkMaintenance, 
 
     console.log('🎁 Gift card order response:', JSON.stringify(order));
 
+    // Extract gift card codes from response
+    const redeemCode = order.cardNumber || order.redemptionCode || order.cards?.[0]?.cardNumber || null;
+    const pinCode = order.pinCode || order.cards?.[0]?.pinCode || null;
+
     // Debit user wallet
-    const d = await debitWallet(user.id, totalCost, 'giftcard', `${product.productName} Gift Card - ${amount} ${product.recipientCurrencyCode}`, {
+    const d = await debitWallet(user.id, totalCost, 'giftcard', `${product.productName} Gift Card - ${amount} ${recipientCurrency}`, {
       productId,
       productName: product.productName,
       brandName: product.brand?.brandName,
       amount,
-      currency: product.recipientCurrencyCode,
+      currency: recipientCurrency,
+      senderAmount,
+      senderCurrency,
       recipientEmail,
       reloadlyTransactionId: order.transactionId,
-      cardNumber: order.cardNumber,
-      pinCode: order.pinCode,
+      cardNumber: redeemCode,
+      pinCode: pinCode,
       markup
     }, profit);
 
@@ -3839,7 +3897,9 @@ app.post('/api/giftcards/purchase', auth, transactionLimiter, checkMaintenance, 
     await logActivity(user.id, 'giftcard_purchase', req, {
       productName: product.productName,
       amount,
-      currency: product.recipientCurrencyCode,
+      currency: recipientCurrency,
+      senderAmount,
+      senderCurrency,
       profit
     });
 
@@ -3850,11 +3910,12 @@ app.post('/api/giftcards/purchase', auth, transactionLimiter, checkMaintenance, 
       message: 'Gift card purchased successfully!',
       data: {
         transactionId: order.transactionId,
-        cardNumber: order.cardNumber,
-        pinCode: order.pinCode,
+        cardNumber: redeemCode,
+        pinCode: pinCode,
+        redemptionInstructions: product.redemptionInstructions,
         productName: product.productName,
         amount,
-        currency: product.recipientCurrencyCode,
+        currency: recipientCurrency,
         recipientEmail,
         reference: d.reference,
         status: order.status
