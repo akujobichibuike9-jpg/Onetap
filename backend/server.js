@@ -1412,7 +1412,6 @@ const subAdminAuth = (req, res, next) => {
   clearAdminFailures(ip);
   req.isFullAdmin = key === ADMIN_PASSWORD;
   next();
-  next();
 };
 
 // Middleware to check maintenance mode
@@ -6832,6 +6831,178 @@ app.get('/api/subadmin/support/unread', subAdminAuth, async (req, res) => {
     res.status(500).json({ error: 'Failed to get unread count' });
   }
 });
+
+// ===========================================
+// PENDING ACTIONS - APPROVAL SYSTEM
+// ===========================================
+
+// SubAdmin: Request an action (credit/debit)
+app.post('/api/subadmin/request-action', subAdminAuth, async (req, res) => {
+  try {
+    const { action_type, target_user_id, amount, reason } = req.body;
+    
+    if (!['credit', 'debit', 'suspend', 'activate', 'delete'].includes(action_type)) {
+      return res.status(400).json({ error: 'Invalid action type' });
+    }
+    if (!target_user_id || ((['credit', 'debit'].includes(action_type)) && (!amount || amount <= 0))) {
+      return res.status(400).json({ error: 'Invalid user or amount' });
+    }
+    if (!reason || reason.trim().length < 3) {
+      return res.status(400).json({ error: 'Please provide a reason' });
+    }
+
+    const result = await pool.query(
+      `INSERT INTO pending_actions (action_type, target_user_id, amount, reason, requested_by, status)
+       VALUES ($1, $2, $3, $4, 'subadmin', 'pending') RETURNING *`,
+      [action_type, target_user_id, amount || 0, reason.trim()]
+    );
+
+    res.json({ success: true, request: result.rows[0] });
+  } catch (e) {
+    console.error('Request action error:', e);
+    res.status(500).json({ error: 'Failed to submit request' });
+  }
+});
+
+// SubAdmin: Get my requests
+app.get('/api/subadmin/my-requests', subAdminAuth, async (req, res) => {
+  try {
+    const result = await pool.query(
+      `SELECT pa.*, u.first_name, u.last_name, u.email as user_email
+       FROM pending_actions pa
+       LEFT JOIN users u ON pa.target_user_id = u.id
+       WHERE pa.requested_by = 'subadmin'
+       ORDER BY pa.created_at DESC
+       LIMIT 100`
+    );
+
+    const requests = result.rows.map(r => ({
+      ...r,
+      user_name: r.first_name ? `${r.first_name} ${r.last_name}` : `User #${r.target_user_id}`
+    }));
+
+    res.json({ requests });
+  } catch (e) {
+    console.error('Get requests error:', e);
+    res.status(500).json({ error: 'Failed to load requests' });
+  }
+});
+
+// Admin: Get all pending actions
+app.get('/api/admin/pending-actions', adminAuth, async (req, res) => {
+  try {
+    const result = await pool.query(
+      `SELECT pa.*, u.first_name, u.last_name, u.email as user_email, u.balance as user_balance
+       FROM pending_actions pa
+       LEFT JOIN users u ON pa.target_user_id = u.id
+       ORDER BY pa.created_at DESC
+       LIMIT 200`
+    );
+
+    const requests = result.rows.map(r => ({
+      ...r,
+      user_name: r.first_name ? `${r.first_name} ${r.last_name}` : `User #${r.target_user_id}`
+    }));
+
+    res.json({ requests });
+  } catch (e) {
+    console.error('Get pending actions error:', e);
+    res.status(500).json({ error: 'Failed to load pending actions' });
+  }
+});
+
+// Admin: Approve action
+app.post('/api/admin/approve-action/:id', adminAuth, async (req, res) => {
+  try {
+    const { id } = req.params;
+    
+    // Get the pending action
+    const actionResult = await pool.query(
+      'SELECT * FROM pending_actions WHERE id = $1 AND status = $2',
+      [id, 'pending']
+    );
+
+    if (actionResult.rows.length === 0) {
+      return res.status(404).json({ error: 'Action not found or already processed' });
+    }
+
+    const action = actionResult.rows[0];
+
+    // Get user's current balance
+    const userResult = await pool.query('SELECT id, balance, status FROM users WHERE id = $1', [action.target_user_id]);
+
+    if (userResult.rows.length === 0) {
+      return res.status(404).json({ error: 'User not found' });
+    }
+
+    const user = userResult.rows[0];
+
+    // Handle different action types
+    if (action.action_type === 'credit') {
+      const newBalance = parseFloat(user.balance || 0) + parseFloat(action.amount);
+      await pool.query('UPDATE users SET balance = $1 WHERE id = $2', [newBalance, action.target_user_id]);
+      
+      // Create transaction record
+      await pool.query(
+        `INSERT INTO transactions (user_id, type, amount, category, description, status, reference)
+         VALUES ($1, 'credit', $2, 'admin_adjustment', $3, 'success', $4)`,
+        [action.target_user_id, action.amount, `Admin credit: ${action.reason}`, `ADJ-${Date.now()}`]
+      );
+    } else if (action.action_type === 'debit') {
+      const newBalance = parseFloat(user.balance || 0) - parseFloat(action.amount);
+      if (newBalance < 0) {
+        return res.status(400).json({ error: 'Insufficient user balance for debit' });
+      }
+      await pool.query('UPDATE users SET balance = $1 WHERE id = $2', [newBalance, action.target_user_id]);
+      
+      await pool.query(
+        `INSERT INTO transactions (user_id, type, amount, category, description, status, reference)
+         VALUES ($1, 'debit', $2, 'admin_adjustment', $3, 'success', $4)`,
+        [action.target_user_id, action.amount, `Admin debit: ${action.reason}`, `ADJ-${Date.now()}`]
+      );
+    } else if (action.action_type === 'suspend') {
+      await pool.query('UPDATE users SET status = $1 WHERE id = $2', ['suspended', action.target_user_id]);
+    } else if (action.action_type === 'activate') {
+      await pool.query('UPDATE users SET status = $1 WHERE id = $2', ['active', action.target_user_id]);
+    } else if (action.action_type === 'delete') {
+      // Delete user's data in order (foreign key constraints)
+      await pool.query('DELETE FROM transactions WHERE user_id = $1', [action.target_user_id]);
+      await pool.query('DELETE FROM support_messages WHERE user_id = $1', [action.target_user_id]);
+      await pool.query('DELETE FROM activity_logs WHERE user_id = $1', [action.target_user_id]);
+      await pool.query('DELETE FROM virtual_cards WHERE user_id = $1', [action.target_user_id]);
+      await pool.query('DELETE FROM users WHERE id = $1', [action.target_user_id]);
+    }
+
+    // Mark action as approved
+    await pool.query(
+      `UPDATE pending_actions SET status = 'approved', reviewed_by = 'admin', reviewed_at = NOW() WHERE id = $1`,
+      [id]
+    );
+
+    res.json({ success: true, message: 'Action approved and executed' });
+  } catch (e) {
+    console.error('Approve action error:', e);
+    res.status(500).json({ error: 'Failed to approve action' });
+  }
+});
+
+// Admin: Reject action
+app.post('/api/admin/reject-action/:id', adminAuth, async (req, res) => {
+  try {
+    const { id } = req.params;
+
+    await pool.query(
+      `UPDATE pending_actions SET status = 'rejected', reviewed_by = 'admin', reviewed_at = NOW() WHERE id = $1 AND status = 'pending'`,
+      [id]
+    );
+
+    res.json({ success: true, message: 'Action rejected' });
+  } catch (e) {
+    console.error('Reject action error:', e);
+    res.status(500).json({ error: 'Failed to reject action' });
+  }
+});
+
 
 // ===========================================
 // START
