@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef } from 'react';
 import { C, formatNaira } from '../App';
-import { MessageCircle, Send, ArrowLeft, X, Loader, User, Trash2 } from 'lucide-react';
+import { MessageCircle, Send, ArrowLeft, X, Loader, User, Trash2, CheckCircle, XCircle, Clock, AlertTriangle } from 'lucide-react';
 
 export default function Admin() {
   // Auth state
@@ -42,10 +42,6 @@ export default function Admin() {
     giftcards_enabled: true,
     international_enabled: true,
     betting_enabled: true,
-    dollar_cards_enabled: true,
-    card_creation_fee: 0,
-    card_requires_kyc: true,
-    card_funding_fee_percent: 2,
     welcome_bonus_enabled: false,
     welcome_bonus_amount: 0,
     funding_bonus_enabled: false,
@@ -91,6 +87,11 @@ export default function Admin() {
   // Log search
   const [logSearch, setLogSearch] = useState('');
 
+  // Pending actions state
+  const [pendingActions, setPendingActions] = useState([]);
+  const [loadingActions, setLoadingActions] = useState(false);
+  const [processingAction, setProcessingAction] = useState(null);
+
   // Exchange rate state
   const [exchangeRates, setExchangeRates] = useState({
     mode: 'auto',
@@ -100,12 +101,6 @@ export default function Admin() {
   });
   const [manualRate, setManualRate] = useState('');
   const [refreshingRates, setRefreshingRates] = useState(false);
-
-  // Dollar Cards state
-  const [dollarCards, setDollarCards] = useState([]);
-  const [cardStats, setCardStats] = useState({ total: 0, active: 0, frozen: 0, totalBalance: 0 });
-  const [selectedCard, setSelectedCard] = useState(null);
-  const [cardSearch, setCardSearch] = useState('');
 
   // Support messages state
   const [conversations, setConversations] = useState([]);
@@ -133,8 +128,7 @@ export default function Admin() {
       betting: '⚽',
       funding: '💰',
       admin: '👤',
-      transfer: '💸',
-      dollarcard: '💵'
+      transfer: '💸'
     };
     return icons[category] || '💳';
   };
@@ -153,8 +147,7 @@ export default function Admin() {
       betting: '#22C55E',
       funding: '#10B981',
       admin: '#6B7280',
-      transfer: '#F59E0B',
-      dollarcard: '#10B981'
+      transfer: '#F59E0B'
     };
     return colors[category] || C.primary;
   };
@@ -219,30 +212,14 @@ export default function Admin() {
     setLoginLoading(true);
     setLoginErr('');
     try {
-      const r = await fetch('/api/admin/verify', { 
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'x-admin-key': pwdInput }
-      });
-      const data = await r.json();
-      
-      if (r.status === 429) {
-        // Rate limited / locked out
-        setLoginErr(data.error || 'Too many attempts. Try again later.');
-        return;
-      }
-      
-      if (r.ok && data.success) {
+      const r = await fetch('/api/admin/stats', { headers: { 'x-admin-key': pwdInput } });
+      if (r.ok) {
+        const data = await r.json();
         setAdminKey(pwdInput);
+        setStats(data);
         setLoggedIn(true);
-        // Fetch initial data
-        setTimeout(() => fetchData(), 100);
       } else {
-        const remaining = data.remainingAttempts;
-        if (remaining !== undefined && remaining <= 3) {
-          setLoginErr(`Invalid password. ${remaining} attempt${remaining !== 1 ? 's' : ''} remaining.`);
-        } else {
-          setLoginErr('Invalid password');
-        }
+        setLoginErr('Invalid password');
       }
     } catch (e) {
       setLoginErr('Connection failed');
@@ -268,15 +245,14 @@ export default function Admin() {
     setLoading(true);
     const h = { 'x-admin-key': adminKey };
     try {
-      const [s, u, t, l, a, p, sys, cards] = await Promise.all([
+      const [s, u, t, l, a, p, sys] = await Promise.all([
         fetch('/api/admin/stats', { headers: h }).then(r => r.json()),
         fetch(`/api/admin/users${search ? `?search=${search}` : ''}`, { headers: h }).then(r => r.json()),
         fetch('/api/admin/transactions', { headers: h }).then(r => r.json()),
         fetch('/api/admin/logs', { headers: h }).then(r => r.json()),
         fetch('/api/admin/announcements', { headers: h }).then(r => r.json()),
         fetch('/api/admin/settings/pricing', { headers: h }).then(r => r.json()),
-        fetch('/api/admin/settings/system', { headers: h }).then(r => r.json()).catch(() => ({ settings: systemStatus })),
-        fetch('/api/admin/cards', { headers: h }).then(r => r.json()).catch(() => ({ cards: [], stats: {} }))
+        fetch('/api/admin/settings/system', { headers: h }).then(r => r.json()).catch(() => ({ settings: systemStatus }))
       ]);
       if (s) setStats(s);
       if (u?.users) setUsers(u.users);
@@ -288,25 +264,60 @@ export default function Admin() {
       if (sys?.settings) setSystemStatus({ ...systemStatus, ...sys.settings });
       else if (sys?.status) setSystemStatus({ ...systemStatus, ...sys.status });
 
-      if (cards?.cards) setDollarCards(cards.cards);
-      if (cards?.stats) setCardStats(cards.stats);
-
     } catch (e) { console.error(e); }
     setLoading(false);
   };
 
-  // Admin card actions
-  const adminFreezeCard = async (cardId, freeze) => {
+
+  // PENDING ACTIONS FUNCTIONS
+  const loadPendingActions = async () => {
+    setLoadingActions(true);
     try {
-      const r = await fetch(`/api/admin/cards/${cardId}/freeze`, {
+      const res = await fetch('/api/admin/pending-actions', { headers: { 'x-admin-key': adminKey } });
+      const data = await res.json();
+      if (data.requests) setPendingActions(data.requests);
+    } catch (e) { console.error('Load pending actions error:', e); }
+    setLoadingActions(false);
+  };
+
+  const approveAction = async (id) => {
+    if (!confirm('Approve this action? This will modify the user balance/status.')) return;
+    setProcessingAction(id);
+    try {
+      const res = await fetch(`/api/admin/approve-action/${id}`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'x-admin-key': adminKey },
-        body: JSON.stringify({ freeze })
+        headers: { 'x-admin-key': adminKey }
       });
-      if (r.ok) {
-        setDollarCards(prev => prev.map(c => c.id === cardId ? { ...c, is_frozen: freeze } : c));
+      const data = await res.json();
+      if (data.success) {
+        alert('Action approved and executed!');
+        loadPendingActions();
+        fetchData();
+      } else {
+        alert(data.error || 'Failed to approve');
       }
-    } catch (e) { console.error(e); }
+    } catch (e) {
+      alert('Error approving action');
+    }
+    setProcessingAction(null);
+  };
+
+  const rejectAction = async (id) => {
+    if (!confirm('Reject this action request?')) return;
+    setProcessingAction(id);
+    try {
+      const res = await fetch(`/api/admin/reject-action/${id}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-admin-key': adminKey }
+      });
+      const data = await res.json();
+      if (data.success) {
+        loadPendingActions();
+      }
+    } catch (e) {
+      alert('Error rejecting action');
+    }
+    setProcessingAction(null);
   };
 
   // SUPPORT MESSAGES FUNCTIONS
@@ -566,6 +577,7 @@ export default function Admin() {
       if (r.ok) {
         const data = await r.json();
         fetchExchangeRates();
+      loadPendingActions();
         alert(`Exchange rate mode set to ${mode}`);
       } else {
         alert('Failed to update mode');
@@ -593,6 +605,7 @@ export default function Admin() {
       
       if (r.ok) {
         fetchExchangeRates();
+      loadPendingActions();
         alert('Manual rate saved!');
       } else {
         alert('Failed to save rate');
@@ -654,6 +667,7 @@ export default function Admin() {
     if (loggedIn && adminKey) {
       fetchData();
       fetchExchangeRates();
+      loadPendingActions();
     }
   }, [loggedIn, adminKey]);
   useEffect(() => { 
@@ -706,9 +720,9 @@ export default function Admin() {
 
   const tabs = [
     { id: 'overview', name: '📊 Overview' },
+    { id: 'approvals', name: `⏳ Approvals${pendingActions.filter(a => a.status === 'pending').length > 0 ? ` (${pendingActions.filter(a => a.status === 'pending').length})` : ''}` },
     { id: 'users', name: '👥 Users' },
     { id: 'transactions', name: '💳 Transactions' },
-    { id: 'dollarcards', name: '💵 Dollar Cards' },
     { id: 'messages', name: `💬 Messages${unreadSupportCount > 0 ? ` (${unreadSupportCount})` : ''}` },
     { id: 'logs', name: '📋 Logs' },
     { id: 'marketing', name: '📧 Marketing' },
@@ -760,7 +774,6 @@ export default function Admin() {
                   { l: 'Volume', v: formatNaira(stats.totalVolume), c: '#f59e0b' },
                   { l: 'Profit', v: formatNaira(stats.totalProfit), c: C.success },
                   { l: 'KYC', v: stats.kycCount, c: C.accent },
-                  { l: 'Dollar Cards', v: dollarCards.length, c: '#10B981' },
                   { l: 'Today Txns', v: stats.todayTransactions, c: C.primary },
                   { l: 'Today Vol', v: formatNaira(stats.todayVolume), c: '#f59e0b' }
                 ].map((s, i) => (
@@ -791,6 +804,132 @@ export default function Admin() {
                       </div>
                     );
                   })}
+                </div>
+              </div>
+            </div>
+          )}
+
+
+          {/* APPROVALS */}
+          {tab === 'approvals' && (
+            <div>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 20 }}>
+                <h2 style={{ fontSize: 20, fontWeight: 700, color: C.text, margin: 0 }}>
+                  Pending Approvals ({pendingActions.filter(a => a.status === 'pending').length})
+                </h2>
+                <button onClick={loadPendingActions} disabled={loadingActions} style={{ padding: '8px 16px', borderRadius: 8, background: C.bgGlass, border: `1px solid ${C.border}`, color: C.text, cursor: 'pointer' }}>
+                  {loadingActions ? '...' : '🔄 Refresh'}
+                </button>
+              </div>
+
+              {/* Pending Actions */}
+              <div style={{ marginBottom: 32 }}>
+                <h3 style={{ fontSize: 16, color: '#F59E0B', marginBottom: 16 }}>⏳ Awaiting Your Approval</h3>
+                <div style={{ background: C.bgCard, borderRadius: 12, overflow: 'hidden', border: `1px solid ${C.border}` }}>
+                  {loadingActions ? (
+                    <div style={{ padding: 60, textAlign: 'center', color: C.textMuted }}><Loader size={24} style={{ animation: 'spin 1s linear infinite' }} /></div>
+                  ) : pendingActions.filter(a => a.status === 'pending').length === 0 ? (
+                    <div style={{ padding: 60, textAlign: 'center', color: C.textMuted }}>
+                      <CheckCircle size={48} style={{ opacity: 0.3, marginBottom: 12 }} />
+                      <p>No pending requests</p>
+                    </div>
+                  ) : (
+                    pendingActions.filter(a => a.status === 'pending').map(action => (
+                      <div key={action.id} style={{ padding: 20, borderBottom: `1px solid ${C.border}`, display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 16 }}>
+                        <div style={{ flex: 1, minWidth: 250 }}>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 8 }}>
+                            <span style={{ 
+                              padding: '4px 12px', borderRadius: 6, fontSize: 12, fontWeight: 700,
+                              background: action.action_type === 'credit' ? 'rgba(16,185,129,0.2)' : action.action_type === 'debit' ? 'rgba(239,68,68,0.2)' : 'rgba(139,92,246,0.2)',
+                              color: action.action_type === 'credit' ? '#10B981' : action.action_type === 'debit' ? '#EF4444' : '#8B5CF6',
+                              textTransform: 'uppercase'
+                            }}>
+                              {action.action_type}
+                            </span>
+                            {action.amount > 0 && <span style={{ fontSize: 20, fontWeight: 700, color: C.text }}>{formatNaira(action.amount)}</span>}
+                          </div>
+                          <p style={{ color: C.text, fontSize: 14, margin: '0 0 4px' }}>
+                            👤 {action.user_name} ({action.user_email})
+                          </p>
+                          <p style={{ color: C.textMuted, fontSize: 13, margin: '0 0 4px' }}>
+                            Current Balance: {formatNaira(action.user_balance || 0)}
+                          </p>
+                          <p style={{ color: C.textSec, fontSize: 13, margin: '0 0 4px' }}>
+                            📝 Reason: {action.reason}
+                          </p>
+                          <p style={{ color: C.textMuted, fontSize: 12, margin: 0 }}>
+                            Requested by: {action.requested_by} • {new Date(action.created_at).toLocaleString()}
+                          </p>
+                        </div>
+                        <div style={{ display: 'flex', gap: 10 }}>
+                          <button
+                            onClick={() => approveAction(action.id)}
+                            disabled={processingAction === action.id}
+                            style={{ 
+                              padding: '10px 20px', borderRadius: 8, 
+                              background: 'linear-gradient(135deg, #10B981, #059669)', 
+                              border: 'none', color: '#fff', fontSize: 14, fontWeight: 600,
+                              cursor: processingAction === action.id ? 'wait' : 'pointer',
+                              opacity: processingAction === action.id ? 0.7 : 1,
+                              display: 'flex', alignItems: 'center', gap: 6
+                            }}
+                          >
+                            <CheckCircle size={16} /> Approve
+                          </button>
+                          <button
+                            onClick={() => rejectAction(action.id)}
+                            disabled={processingAction === action.id}
+                            style={{ 
+                              padding: '10px 20px', borderRadius: 8, 
+                              background: 'rgba(239,68,68,0.15)', 
+                              border: '1px solid rgba(239,68,68,0.3)', 
+                              color: '#EF4444', fontSize: 14, fontWeight: 600,
+                              cursor: processingAction === action.id ? 'wait' : 'pointer',
+                              display: 'flex', alignItems: 'center', gap: 6
+                            }}
+                          >
+                            <XCircle size={16} /> Reject
+                          </button>
+                        </div>
+                      </div>
+                    ))
+                  )}
+                </div>
+              </div>
+
+              {/* Recent History */}
+              <div>
+                <h3 style={{ fontSize: 16, color: C.textMuted, marginBottom: 16 }}>📋 Recent History</h3>
+                <div style={{ background: C.bgCard, borderRadius: 12, overflow: 'hidden', border: `1px solid ${C.border}` }}>
+                  {pendingActions.filter(a => a.status !== 'pending').length === 0 ? (
+                    <div style={{ padding: 40, textAlign: 'center', color: C.textMuted }}>No processed actions yet</div>
+                  ) : (
+                    pendingActions.filter(a => a.status !== 'pending').slice(0, 20).map(action => (
+                      <div key={action.id} style={{ padding: 14, borderBottom: `1px solid ${C.border}`, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                        <div>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 4 }}>
+                            <span style={{ 
+                              padding: '2px 8px', borderRadius: 4, fontSize: 11, fontWeight: 600,
+                              background: action.action_type === 'credit' ? 'rgba(16,185,129,0.15)' : 'rgba(239,68,68,0.15)',
+                              color: action.action_type === 'credit' ? '#10B981' : '#EF4444'
+                            }}>
+                              {action.action_type}
+                            </span>
+                            {action.amount > 0 && <span style={{ color: C.text, fontWeight: 600 }}>{formatNaira(action.amount)}</span>}
+                            <span style={{ color: C.textMuted, fontSize: 13 }}>→ {action.user_name}</span>
+                          </div>
+                          <p style={{ color: C.textMuted, fontSize: 12, margin: 0 }}>{action.reason}</p>
+                        </div>
+                        <span style={{ 
+                          padding: '4px 12px', borderRadius: 20, fontSize: 11, fontWeight: 600,
+                          background: action.status === 'approved' ? 'rgba(16,185,129,0.15)' : 'rgba(239,68,68,0.15)',
+                          color: action.status === 'approved' ? '#10B981' : '#EF4444'
+                        }}>
+                          {action.status === 'approved' ? '✓ Approved' : '✗ Rejected'}
+                        </span>
+                      </div>
+                    ))
+                  )}
                 </div>
               </div>
             </div>
@@ -1221,138 +1360,6 @@ export default function Admin() {
             </div>
           )}
 
-          {/* DOLLAR CARDS */}
-          {tab === 'dollarcards' && (
-            <div>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 20 }}>
-                <div>
-                  <h2 style={{ fontSize: 20, fontWeight: 700, color: C.text, margin: 0 }}>💵 Virtual Dollar Cards</h2>
-                  <p style={{ color: C.textMuted, fontSize: 12, margin: '4px 0 0' }}>Manage user dollar cards</p>
-                </div>
-              </div>
-
-              {/* Card Stats */}
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 16, marginBottom: 24 }}>
-                <div style={{ background: C.bgCard, borderRadius: 14, padding: 16, border: `1px solid ${C.border}` }}>
-                  <p style={{ color: C.textMuted, fontSize: 12, marginBottom: 6 }}>Total Cards</p>
-                  <p style={{ fontSize: 24, fontWeight: 700, color: C.text }}>{cardStats.total || dollarCards.length}</p>
-                </div>
-                <div style={{ background: C.bgCard, borderRadius: 14, padding: 16, border: `1px solid ${C.border}` }}>
-                  <p style={{ color: C.textMuted, fontSize: 12, marginBottom: 6 }}>Active</p>
-                  <p style={{ fontSize: 24, fontWeight: 700, color: '#10B981' }}>{cardStats.active || dollarCards.filter(c => !c.is_frozen).length}</p>
-                </div>
-                <div style={{ background: C.bgCard, borderRadius: 14, padding: 16, border: `1px solid ${C.border}` }}>
-                  <p style={{ color: C.textMuted, fontSize: 12, marginBottom: 6 }}>Frozen</p>
-                  <p style={{ fontSize: 24, fontWeight: 700, color: '#3B82F6' }}>{cardStats.frozen || dollarCards.filter(c => c.is_frozen).length}</p>
-                </div>
-                <div style={{ background: C.bgCard, borderRadius: 14, padding: 16, border: `1px solid ${C.border}` }}>
-                  <p style={{ color: C.textMuted, fontSize: 12, marginBottom: 6 }}>Total Balance</p>
-                  <p style={{ fontSize: 24, fontWeight: 700, color: '#8B5CF6' }}>${(cardStats.totalBalance || dollarCards.reduce((sum, c) => sum + parseFloat(c.balance_usd || 0), 0)).toFixed(2)}</p>
-                </div>
-              </div>
-
-              {/* Search */}
-              <input
-                value={cardSearch}
-                onChange={e => setCardSearch(e.target.value)}
-                placeholder="Search by email, card number..."
-                style={{ width: '100%', padding: 12, borderRadius: 10, background: C.bgGlass, border: `1px solid ${C.border}`, color: C.text, marginBottom: 16, outline: 'none' }}
-              />
-
-              {/* Cards List */}
-              <div style={{ background: C.bgCard, borderRadius: 14, border: `1px solid ${C.border}`, overflow: 'hidden' }}>
-                <table style={{ width: '100%', borderCollapse: 'collapse' }}>
-                  <thead>
-                    <tr style={{ background: C.bgGlass }}>
-                      <th style={{ padding: 12, textAlign: 'left', color: C.textSec, fontSize: 12, fontWeight: 600 }}>USER</th>
-                      <th style={{ padding: 12, textAlign: 'left', color: C.textSec, fontSize: 12, fontWeight: 600 }}>CARD</th>
-                      <th style={{ padding: 12, textAlign: 'left', color: C.textSec, fontSize: 12, fontWeight: 600 }}>BALANCE</th>
-                      <th style={{ padding: 12, textAlign: 'left', color: C.textSec, fontSize: 12, fontWeight: 600 }}>DESIGN</th>
-                      <th style={{ padding: 12, textAlign: 'left', color: C.textSec, fontSize: 12, fontWeight: 600 }}>STATUS</th>
-                      <th style={{ padding: 12, textAlign: 'left', color: C.textSec, fontSize: 12, fontWeight: 600 }}>CREATED</th>
-                      <th style={{ padding: 12, textAlign: 'center', color: C.textSec, fontSize: 12, fontWeight: 600 }}>ACTIONS</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {dollarCards.length === 0 ? (
-                      <tr>
-                        <td colSpan={7} style={{ padding: 40, textAlign: 'center', color: C.textMuted }}>
-                          No dollar cards created yet
-                        </td>
-                      </tr>
-                    ) : (
-                      dollarCards
-                        .filter(c => !cardSearch || 
-                          c.email?.toLowerCase().includes(cardSearch.toLowerCase()) ||
-                          c.last_four?.includes(cardSearch) ||
-                          c.user_name?.toLowerCase().includes(cardSearch.toLowerCase())
-                        )
-                        .map(card => (
-                          <tr key={card.id} style={{ borderTop: `1px solid ${C.border}` }}>
-                            <td style={{ padding: 12 }}>
-                              <p style={{ color: C.text, fontSize: 13, fontWeight: 500 }}>{card.user_name || 'User'}</p>
-                              <p style={{ color: C.textMuted, fontSize: 11 }}>{card.email}</p>
-                            </td>
-                            <td style={{ padding: 12 }}>
-                              <code style={{ color: C.text, fontSize: 13, fontFamily: 'monospace' }}>•••• {card.last_four}</code>
-                            </td>
-                            <td style={{ padding: 12 }}>
-                              <span style={{ color: '#10B981', fontWeight: 600, fontSize: 14 }}>${parseFloat(card.balance_usd || 0).toFixed(2)}</span>
-                            </td>
-                            <td style={{ padding: 12 }}>
-                              <span style={{ 
-                                padding: '4px 10px', 
-                                borderRadius: 6, 
-                                fontSize: 11, 
-                                fontWeight: 500,
-                                background: card.card_design === 'okuEgo' ? 'rgba(139,92,246,0.2)' :
-                                           card.card_design === 'nsibidi' ? 'rgba(0,212,170,0.2)' :
-                                           card.card_design === 'afroGlow' ? 'rgba(255,0,110,0.2)' :
-                                           'rgba(0,135,81,0.2)',
-                                color: card.card_design === 'okuEgo' ? '#8B5CF6' :
-                                       card.card_design === 'nsibidi' ? '#00d4aa' :
-                                       card.card_design === 'afroGlow' ? '#ff006e' :
-                                       '#008751'
-                              }}>
-                                {card.card_design || 'okuEgo'}
-                              </span>
-                            </td>
-                            <td style={{ padding: 12 }}>
-                              {card.is_frozen ? (
-                                <span style={{ padding: '4px 10px', borderRadius: 6, fontSize: 11, fontWeight: 600, background: 'rgba(59,130,246,0.2)', color: '#3B82F6' }}>❄️ Frozen</span>
-                              ) : (
-                                <span style={{ padding: '4px 10px', borderRadius: 6, fontSize: 11, fontWeight: 600, background: 'rgba(16,185,129,0.2)', color: '#10B981' }}>✓ Active</span>
-                              )}
-                            </td>
-                            <td style={{ padding: 12, color: C.textMuted, fontSize: 12 }}>
-                              {new Date(card.created_at).toLocaleDateString()}
-                            </td>
-                            <td style={{ padding: 12, textAlign: 'center' }}>
-                              <button
-                                onClick={() => adminFreezeCard(card.id, !card.is_frozen)}
-                                style={{
-                                  padding: '6px 12px',
-                                  borderRadius: 6,
-                                  border: 'none',
-                                  background: card.is_frozen ? 'rgba(245,158,11,0.2)' : 'rgba(59,130,246,0.2)',
-                                  color: card.is_frozen ? '#F59E0B' : '#3B82F6',
-                                  fontSize: 11,
-                                  fontWeight: 600,
-                                  cursor: 'pointer'
-                                }}
-                              >
-                                {card.is_frozen ? '🔥 Unfreeze' : '❄️ Freeze'}
-                              </button>
-                            </td>
-                          </tr>
-                        ))
-                    )}
-                  </tbody>
-                </table>
-              </div>
-            </div>
-          )}
-
           {/* LOGS */}
           {tab === 'logs' && (
             <div>
@@ -1603,7 +1610,6 @@ export default function Admin() {
                     { key: 'giftcards_enabled', label: '🎁 Gift Cards' },
                     { key: 'international_enabled', label: '🌍 Int\'l Topup' },
                     { key: 'betting_enabled', label: '⚽ Betting' },
-                    { key: 'dollar_cards_enabled', label: '💵 Dollar Cards' },
                   ].map(service => (
                     <div key={service.key} onClick={() => toggleService(service.key)} style={{ background: systemStatus[service.key] !== false ? 'rgba(16,185,129,0.1)' : 'rgba(239,68,68,0.1)', border: `1px solid ${systemStatus[service.key] !== false ? 'rgba(16,185,129,0.3)' : 'rgba(239,68,68,0.3)'}`, borderRadius: 10, padding: 14, cursor: 'pointer', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                       <span style={{ color: C.text, fontSize: 13, fontWeight: 500 }}>{service.label}</span>
@@ -1612,90 +1618,6 @@ export default function Admin() {
                       </div>
                     </div>
                   ))}
-                </div>
-              </div>
-
-              {/* DOLLAR CARD SETTINGS */}
-              <div style={{ background: C.bgCard, border: `1px solid ${C.border}`, borderRadius: 12, padding: 20, marginBottom: 20 }}>
-                <h3 style={{ color: C.text, fontSize: 16, fontWeight: 600, marginBottom: 16 }}>💵 Dollar Card Settings</h3>
-                
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: 16 }}>
-                  {/* Creation Fee */}
-                  <div style={{ background: C.bg, borderRadius: 10, padding: 16 }}>
-                    <p style={{ color: C.textMuted, fontSize: 12, marginBottom: 8 }}>Card Creation Fee (₦)</p>
-                    <input
-                      type="number"
-                      value={systemStatus.card_creation_fee || 0}
-                      onChange={e => {
-                        const newStatus = { ...systemStatus, card_creation_fee: parseFloat(e.target.value) || 0 };
-                        setSystemStatus(newStatus);
-                        fetch('/api/admin/settings/system', {
-                          method: 'PUT',
-                          headers: { 'Content-Type': 'application/json', 'x-admin-key': adminKey },
-                          body: JSON.stringify(newStatus)
-                        });
-                      }}
-                      placeholder="0 = Free"
-                      style={{ width: '100%', padding: 10, borderRadius: 8, border: `1px solid ${C.border}`, background: C.bgCard, color: C.text, fontSize: 16, fontWeight: 600 }}
-                    />
-                    <p style={{ color: C.textMuted, fontSize: 11, marginTop: 6 }}>Set to 0 for free card creation</p>
-                  </div>
-
-                  {/* Funding Fee */}
-                  <div style={{ background: C.bg, borderRadius: 10, padding: 16 }}>
-                    <p style={{ color: C.textMuted, fontSize: 12, marginBottom: 8 }}>Funding Fee (%)</p>
-                    <input
-                      type="number"
-                      step="0.1"
-                      value={systemStatus.card_funding_fee_percent || 2}
-                      onChange={e => {
-                        const newStatus = { ...systemStatus, card_funding_fee_percent: parseFloat(e.target.value) || 0 };
-                        setSystemStatus(newStatus);
-                        fetch('/api/admin/settings/system', {
-                          method: 'PUT',
-                          headers: { 'Content-Type': 'application/json', 'x-admin-key': adminKey },
-                          body: JSON.stringify(newStatus)
-                        });
-                      }}
-                      placeholder="2"
-                      style={{ width: '100%', padding: 10, borderRadius: 8, border: `1px solid ${C.border}`, background: C.bgCard, color: C.text, fontSize: 16, fontWeight: 600 }}
-                    />
-                    <p style={{ color: C.textMuted, fontSize: 11, marginTop: 6 }}>Fee charged when users fund their card</p>
-                  </div>
-
-                  {/* Require KYC Toggle */}
-                  <div style={{ background: C.bg, borderRadius: 10, padding: 16 }}>
-                    <p style={{ color: C.textMuted, fontSize: 12, marginBottom: 8 }}>KYC Requirement</p>
-                    <div 
-                      onClick={() => {
-                        const newStatus = { ...systemStatus, card_requires_kyc: !systemStatus.card_requires_kyc };
-                        setSystemStatus(newStatus);
-                        fetch('/api/admin/settings/system', {
-                          method: 'PUT',
-                          headers: { 'Content-Type': 'application/json', 'x-admin-key': adminKey },
-                          body: JSON.stringify(newStatus)
-                        });
-                      }}
-                      style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '8px 0', cursor: 'pointer' }}
-                    >
-                      <span style={{ color: C.text, fontSize: 14, fontWeight: 500 }}>
-                        {systemStatus.card_requires_kyc !== false ? '🔒 KYC Required' : '🔓 No KYC Needed'}
-                      </span>
-                      <div style={{ width: 44, height: 24, borderRadius: 12, background: systemStatus.card_requires_kyc !== false ? '#10b981' : '#6b7280', padding: 2 }}>
-                        <div style={{ width: 20, height: 20, borderRadius: 10, background: '#fff', transform: systemStatus.card_requires_kyc !== false ? 'translateX(20px)' : 'translateX(0)', transition: 'all 0.2s' }} />
-                      </div>
-                    </div>
-                    <p style={{ color: C.textMuted, fontSize: 11, marginTop: 6 }}>
-                      {systemStatus.card_requires_kyc !== false ? 'Users must verify identity before creating card' : 'Anyone can create a card (not recommended)'}
-                    </p>
-                  </div>
-                </div>
-
-                {/* Summary */}
-                <div style={{ marginTop: 16, padding: 12, background: 'rgba(139,92,246,0.1)', borderRadius: 10, border: '1px solid rgba(139,92,246,0.2)' }}>
-                  <p style={{ color: '#8B5CF6', fontSize: 13, fontWeight: 600, margin: 0 }}>
-                    💳 Current Config: {systemStatus.card_creation_fee > 0 ? `₦${systemStatus.card_creation_fee.toLocaleString()} creation fee` : 'Free creation'} • {systemStatus.card_funding_fee_percent || 2}% funding fee • {systemStatus.card_requires_kyc !== false ? 'KYC required' : 'No KYC'}
-                  </p>
                 </div>
               </div>
 
