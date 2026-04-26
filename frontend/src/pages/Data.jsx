@@ -25,7 +25,9 @@ export default function Data() {
       api.get(`/vtu/data-plans/${network.id}`).then(r => {
         setPlans(r.data.plans);
         setPlan(null);
-        setExpandedTypes({});
+        // Auto-expand first plan type
+        const firstType = r.data.plans[0]?.type;
+        setExpandedTypes(firstType ? { [firstType]: true } : {});
       });
     }
   }, [network]);
@@ -38,8 +40,8 @@ export default function Data() {
     return acc;
   }, {});
 
-  // Sort types in preferred order
-  const typeOrder = ['SME', 'SME2', 'Corporate Gifting', 'Data Coupons', 'Gifting', 'Gifting (Awoof)', 'Awoof Data', 'Other'];
+  // Sort types - SME2 and Awoof first for MTN
+  const typeOrder = ['SME2', 'Awoof Data', 'SME', 'Corporate Gifting', 'Gifting (Awoof)', 'Data Coupons', 'Gifting', 'Other'];
   const sortedTypes = Object.keys(groupedPlans).sort((a, b) => {
     const aIdx = typeOrder.indexOf(a);
     const bIdx = typeOrder.indexOf(b);

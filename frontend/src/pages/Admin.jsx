@@ -42,6 +42,10 @@ export default function Admin() {
     giftcards_enabled: true,
     international_enabled: true,
     betting_enabled: true,
+    dollar_cards_enabled: true,
+    card_creation_fee: 0,
+    card_requires_kyc: true,
+    card_funding_fee_percent: 2,
     welcome_bonus_enabled: false,
     welcome_bonus_amount: 0,
     funding_bonus_enabled: false,
@@ -97,6 +101,12 @@ export default function Admin() {
   const [manualRate, setManualRate] = useState('');
   const [refreshingRates, setRefreshingRates] = useState(false);
 
+  // Dollar Cards state
+  const [dollarCards, setDollarCards] = useState([]);
+  const [cardStats, setCardStats] = useState({ total: 0, active: 0, frozen: 0, totalBalance: 0 });
+  const [selectedCard, setSelectedCard] = useState(null);
+  const [cardSearch, setCardSearch] = useState('');
+
   // Support messages state
   const [conversations, setConversations] = useState([]);
   const [selectedConvo, setSelectedConvo] = useState(null);
@@ -123,7 +133,8 @@ export default function Admin() {
       betting: '⚽',
       funding: '💰',
       admin: '👤',
-      transfer: '💸'
+      transfer: '💸',
+      dollarcard: '💵'
     };
     return icons[category] || '💳';
   };
@@ -142,7 +153,8 @@ export default function Admin() {
       betting: '#22C55E',
       funding: '#10B981',
       admin: '#6B7280',
-      transfer: '#F59E0B'
+      transfer: '#F59E0B',
+      dollarcard: '#10B981'
     };
     return colors[category] || C.primary;
   };
@@ -207,14 +219,30 @@ export default function Admin() {
     setLoginLoading(true);
     setLoginErr('');
     try {
-      const r = await fetch('/api/admin/stats', { headers: { 'x-admin-key': pwdInput } });
-      if (r.ok) {
-        const data = await r.json();
+      const r = await fetch('/api/admin/verify', { 
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-admin-key': pwdInput }
+      });
+      const data = await r.json();
+      
+      if (r.status === 429) {
+        // Rate limited / locked out
+        setLoginErr(data.error || 'Too many attempts. Try again later.');
+        return;
+      }
+      
+      if (r.ok && data.success) {
         setAdminKey(pwdInput);
-        setStats(data);
         setLoggedIn(true);
+        // Fetch initial data
+        setTimeout(() => fetchData(), 100);
       } else {
-        setLoginErr('Invalid password');
+        const remaining = data.remainingAttempts;
+        if (remaining !== undefined && remaining <= 3) {
+          setLoginErr(`Invalid password. ${remaining} attempt${remaining !== 1 ? 's' : ''} remaining.`);
+        } else {
+          setLoginErr('Invalid password');
+        }
       }
     } catch (e) {
       setLoginErr('Connection failed');
@@ -240,14 +268,15 @@ export default function Admin() {
     setLoading(true);
     const h = { 'x-admin-key': adminKey };
     try {
-      const [s, u, t, l, a, p, sys] = await Promise.all([
+      const [s, u, t, l, a, p, sys, cards] = await Promise.all([
         fetch('/api/admin/stats', { headers: h }).then(r => r.json()),
         fetch(`/api/admin/users${search ? `?search=${search}` : ''}`, { headers: h }).then(r => r.json()),
         fetch('/api/admin/transactions', { headers: h }).then(r => r.json()),
         fetch('/api/admin/logs', { headers: h }).then(r => r.json()),
         fetch('/api/admin/announcements', { headers: h }).then(r => r.json()),
         fetch('/api/admin/settings/pricing', { headers: h }).then(r => r.json()),
-        fetch('/api/admin/settings/system', { headers: h }).then(r => r.json()).catch(() => ({ settings: systemStatus }))
+        fetch('/api/admin/settings/system', { headers: h }).then(r => r.json()).catch(() => ({ settings: systemStatus })),
+        fetch('/api/admin/cards', { headers: h }).then(r => r.json()).catch(() => ({ cards: [], stats: {} }))
       ]);
       if (s) setStats(s);
       if (u?.users) setUsers(u.users);
@@ -259,8 +288,25 @@ export default function Admin() {
       if (sys?.settings) setSystemStatus({ ...systemStatus, ...sys.settings });
       else if (sys?.status) setSystemStatus({ ...systemStatus, ...sys.status });
 
+      if (cards?.cards) setDollarCards(cards.cards);
+      if (cards?.stats) setCardStats(cards.stats);
+
     } catch (e) { console.error(e); }
     setLoading(false);
+  };
+
+  // Admin card actions
+  const adminFreezeCard = async (cardId, freeze) => {
+    try {
+      const r = await fetch(`/api/admin/cards/${cardId}/freeze`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-admin-key': adminKey },
+        body: JSON.stringify({ freeze })
+      });
+      if (r.ok) {
+        setDollarCards(prev => prev.map(c => c.id === cardId ? { ...c, is_frozen: freeze } : c));
+      }
+    } catch (e) { console.error(e); }
   };
 
   // SUPPORT MESSAGES FUNCTIONS
@@ -662,6 +708,7 @@ export default function Admin() {
     { id: 'overview', name: '📊 Overview' },
     { id: 'users', name: '👥 Users' },
     { id: 'transactions', name: '💳 Transactions' },
+    { id: 'dollarcards', name: '💵 Dollar Cards' },
     { id: 'messages', name: `💬 Messages${unreadSupportCount > 0 ? ` (${unreadSupportCount})` : ''}` },
     { id: 'logs', name: '📋 Logs' },
     { id: 'marketing', name: '📧 Marketing' },
@@ -713,6 +760,7 @@ export default function Admin() {
                   { l: 'Volume', v: formatNaira(stats.totalVolume), c: '#f59e0b' },
                   { l: 'Profit', v: formatNaira(stats.totalProfit), c: C.success },
                   { l: 'KYC', v: stats.kycCount, c: C.accent },
+                  { l: 'Dollar Cards', v: dollarCards.length, c: '#10B981' },
                   { l: 'Today Txns', v: stats.todayTransactions, c: C.primary },
                   { l: 'Today Vol', v: formatNaira(stats.todayVolume), c: '#f59e0b' }
                 ].map((s, i) => (
@@ -1173,6 +1221,138 @@ export default function Admin() {
             </div>
           )}
 
+          {/* DOLLAR CARDS */}
+          {tab === 'dollarcards' && (
+            <div>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 20 }}>
+                <div>
+                  <h2 style={{ fontSize: 20, fontWeight: 700, color: C.text, margin: 0 }}>💵 Virtual Dollar Cards</h2>
+                  <p style={{ color: C.textMuted, fontSize: 12, margin: '4px 0 0' }}>Manage user dollar cards</p>
+                </div>
+              </div>
+
+              {/* Card Stats */}
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 16, marginBottom: 24 }}>
+                <div style={{ background: C.bgCard, borderRadius: 14, padding: 16, border: `1px solid ${C.border}` }}>
+                  <p style={{ color: C.textMuted, fontSize: 12, marginBottom: 6 }}>Total Cards</p>
+                  <p style={{ fontSize: 24, fontWeight: 700, color: C.text }}>{cardStats.total || dollarCards.length}</p>
+                </div>
+                <div style={{ background: C.bgCard, borderRadius: 14, padding: 16, border: `1px solid ${C.border}` }}>
+                  <p style={{ color: C.textMuted, fontSize: 12, marginBottom: 6 }}>Active</p>
+                  <p style={{ fontSize: 24, fontWeight: 700, color: '#10B981' }}>{cardStats.active || dollarCards.filter(c => !c.is_frozen).length}</p>
+                </div>
+                <div style={{ background: C.bgCard, borderRadius: 14, padding: 16, border: `1px solid ${C.border}` }}>
+                  <p style={{ color: C.textMuted, fontSize: 12, marginBottom: 6 }}>Frozen</p>
+                  <p style={{ fontSize: 24, fontWeight: 700, color: '#3B82F6' }}>{cardStats.frozen || dollarCards.filter(c => c.is_frozen).length}</p>
+                </div>
+                <div style={{ background: C.bgCard, borderRadius: 14, padding: 16, border: `1px solid ${C.border}` }}>
+                  <p style={{ color: C.textMuted, fontSize: 12, marginBottom: 6 }}>Total Balance</p>
+                  <p style={{ fontSize: 24, fontWeight: 700, color: '#8B5CF6' }}>${(cardStats.totalBalance || dollarCards.reduce((sum, c) => sum + parseFloat(c.balance_usd || 0), 0)).toFixed(2)}</p>
+                </div>
+              </div>
+
+              {/* Search */}
+              <input
+                value={cardSearch}
+                onChange={e => setCardSearch(e.target.value)}
+                placeholder="Search by email, card number..."
+                style={{ width: '100%', padding: 12, borderRadius: 10, background: C.bgGlass, border: `1px solid ${C.border}`, color: C.text, marginBottom: 16, outline: 'none' }}
+              />
+
+              {/* Cards List */}
+              <div style={{ background: C.bgCard, borderRadius: 14, border: `1px solid ${C.border}`, overflow: 'hidden' }}>
+                <table style={{ width: '100%', borderCollapse: 'collapse' }}>
+                  <thead>
+                    <tr style={{ background: C.bgGlass }}>
+                      <th style={{ padding: 12, textAlign: 'left', color: C.textSec, fontSize: 12, fontWeight: 600 }}>USER</th>
+                      <th style={{ padding: 12, textAlign: 'left', color: C.textSec, fontSize: 12, fontWeight: 600 }}>CARD</th>
+                      <th style={{ padding: 12, textAlign: 'left', color: C.textSec, fontSize: 12, fontWeight: 600 }}>BALANCE</th>
+                      <th style={{ padding: 12, textAlign: 'left', color: C.textSec, fontSize: 12, fontWeight: 600 }}>DESIGN</th>
+                      <th style={{ padding: 12, textAlign: 'left', color: C.textSec, fontSize: 12, fontWeight: 600 }}>STATUS</th>
+                      <th style={{ padding: 12, textAlign: 'left', color: C.textSec, fontSize: 12, fontWeight: 600 }}>CREATED</th>
+                      <th style={{ padding: 12, textAlign: 'center', color: C.textSec, fontSize: 12, fontWeight: 600 }}>ACTIONS</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {dollarCards.length === 0 ? (
+                      <tr>
+                        <td colSpan={7} style={{ padding: 40, textAlign: 'center', color: C.textMuted }}>
+                          No dollar cards created yet
+                        </td>
+                      </tr>
+                    ) : (
+                      dollarCards
+                        .filter(c => !cardSearch || 
+                          c.email?.toLowerCase().includes(cardSearch.toLowerCase()) ||
+                          c.last_four?.includes(cardSearch) ||
+                          c.user_name?.toLowerCase().includes(cardSearch.toLowerCase())
+                        )
+                        .map(card => (
+                          <tr key={card.id} style={{ borderTop: `1px solid ${C.border}` }}>
+                            <td style={{ padding: 12 }}>
+                              <p style={{ color: C.text, fontSize: 13, fontWeight: 500 }}>{card.user_name || 'User'}</p>
+                              <p style={{ color: C.textMuted, fontSize: 11 }}>{card.email}</p>
+                            </td>
+                            <td style={{ padding: 12 }}>
+                              <code style={{ color: C.text, fontSize: 13, fontFamily: 'monospace' }}>•••• {card.last_four}</code>
+                            </td>
+                            <td style={{ padding: 12 }}>
+                              <span style={{ color: '#10B981', fontWeight: 600, fontSize: 14 }}>${parseFloat(card.balance_usd || 0).toFixed(2)}</span>
+                            </td>
+                            <td style={{ padding: 12 }}>
+                              <span style={{ 
+                                padding: '4px 10px', 
+                                borderRadius: 6, 
+                                fontSize: 11, 
+                                fontWeight: 500,
+                                background: card.card_design === 'okuEgo' ? 'rgba(139,92,246,0.2)' :
+                                           card.card_design === 'nsibidi' ? 'rgba(0,212,170,0.2)' :
+                                           card.card_design === 'afroGlow' ? 'rgba(255,0,110,0.2)' :
+                                           'rgba(0,135,81,0.2)',
+                                color: card.card_design === 'okuEgo' ? '#8B5CF6' :
+                                       card.card_design === 'nsibidi' ? '#00d4aa' :
+                                       card.card_design === 'afroGlow' ? '#ff006e' :
+                                       '#008751'
+                              }}>
+                                {card.card_design || 'okuEgo'}
+                              </span>
+                            </td>
+                            <td style={{ padding: 12 }}>
+                              {card.is_frozen ? (
+                                <span style={{ padding: '4px 10px', borderRadius: 6, fontSize: 11, fontWeight: 600, background: 'rgba(59,130,246,0.2)', color: '#3B82F6' }}>❄️ Frozen</span>
+                              ) : (
+                                <span style={{ padding: '4px 10px', borderRadius: 6, fontSize: 11, fontWeight: 600, background: 'rgba(16,185,129,0.2)', color: '#10B981' }}>✓ Active</span>
+                              )}
+                            </td>
+                            <td style={{ padding: 12, color: C.textMuted, fontSize: 12 }}>
+                              {new Date(card.created_at).toLocaleDateString()}
+                            </td>
+                            <td style={{ padding: 12, textAlign: 'center' }}>
+                              <button
+                                onClick={() => adminFreezeCard(card.id, !card.is_frozen)}
+                                style={{
+                                  padding: '6px 12px',
+                                  borderRadius: 6,
+                                  border: 'none',
+                                  background: card.is_frozen ? 'rgba(245,158,11,0.2)' : 'rgba(59,130,246,0.2)',
+                                  color: card.is_frozen ? '#F59E0B' : '#3B82F6',
+                                  fontSize: 11,
+                                  fontWeight: 600,
+                                  cursor: 'pointer'
+                                }}
+                              >
+                                {card.is_frozen ? '🔥 Unfreeze' : '❄️ Freeze'}
+                              </button>
+                            </td>
+                          </tr>
+                        ))
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+
           {/* LOGS */}
           {tab === 'logs' && (
             <div>
@@ -1423,6 +1603,7 @@ export default function Admin() {
                     { key: 'giftcards_enabled', label: '🎁 Gift Cards' },
                     { key: 'international_enabled', label: '🌍 Int\'l Topup' },
                     { key: 'betting_enabled', label: '⚽ Betting' },
+                    { key: 'dollar_cards_enabled', label: '💵 Dollar Cards' },
                   ].map(service => (
                     <div key={service.key} onClick={() => toggleService(service.key)} style={{ background: systemStatus[service.key] !== false ? 'rgba(16,185,129,0.1)' : 'rgba(239,68,68,0.1)', border: `1px solid ${systemStatus[service.key] !== false ? 'rgba(16,185,129,0.3)' : 'rgba(239,68,68,0.3)'}`, borderRadius: 10, padding: 14, cursor: 'pointer', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                       <span style={{ color: C.text, fontSize: 13, fontWeight: 500 }}>{service.label}</span>
@@ -1431,6 +1612,90 @@ export default function Admin() {
                       </div>
                     </div>
                   ))}
+                </div>
+              </div>
+
+              {/* DOLLAR CARD SETTINGS */}
+              <div style={{ background: C.bgCard, border: `1px solid ${C.border}`, borderRadius: 12, padding: 20, marginBottom: 20 }}>
+                <h3 style={{ color: C.text, fontSize: 16, fontWeight: 600, marginBottom: 16 }}>💵 Dollar Card Settings</h3>
+                
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: 16 }}>
+                  {/* Creation Fee */}
+                  <div style={{ background: C.bg, borderRadius: 10, padding: 16 }}>
+                    <p style={{ color: C.textMuted, fontSize: 12, marginBottom: 8 }}>Card Creation Fee (₦)</p>
+                    <input
+                      type="number"
+                      value={systemStatus.card_creation_fee || 0}
+                      onChange={e => {
+                        const newStatus = { ...systemStatus, card_creation_fee: parseFloat(e.target.value) || 0 };
+                        setSystemStatus(newStatus);
+                        fetch('/api/admin/settings/system', {
+                          method: 'PUT',
+                          headers: { 'Content-Type': 'application/json', 'x-admin-key': adminKey },
+                          body: JSON.stringify(newStatus)
+                        });
+                      }}
+                      placeholder="0 = Free"
+                      style={{ width: '100%', padding: 10, borderRadius: 8, border: `1px solid ${C.border}`, background: C.bgCard, color: C.text, fontSize: 16, fontWeight: 600 }}
+                    />
+                    <p style={{ color: C.textMuted, fontSize: 11, marginTop: 6 }}>Set to 0 for free card creation</p>
+                  </div>
+
+                  {/* Funding Fee */}
+                  <div style={{ background: C.bg, borderRadius: 10, padding: 16 }}>
+                    <p style={{ color: C.textMuted, fontSize: 12, marginBottom: 8 }}>Funding Fee (%)</p>
+                    <input
+                      type="number"
+                      step="0.1"
+                      value={systemStatus.card_funding_fee_percent || 2}
+                      onChange={e => {
+                        const newStatus = { ...systemStatus, card_funding_fee_percent: parseFloat(e.target.value) || 0 };
+                        setSystemStatus(newStatus);
+                        fetch('/api/admin/settings/system', {
+                          method: 'PUT',
+                          headers: { 'Content-Type': 'application/json', 'x-admin-key': adminKey },
+                          body: JSON.stringify(newStatus)
+                        });
+                      }}
+                      placeholder="2"
+                      style={{ width: '100%', padding: 10, borderRadius: 8, border: `1px solid ${C.border}`, background: C.bgCard, color: C.text, fontSize: 16, fontWeight: 600 }}
+                    />
+                    <p style={{ color: C.textMuted, fontSize: 11, marginTop: 6 }}>Fee charged when users fund their card</p>
+                  </div>
+
+                  {/* Require KYC Toggle */}
+                  <div style={{ background: C.bg, borderRadius: 10, padding: 16 }}>
+                    <p style={{ color: C.textMuted, fontSize: 12, marginBottom: 8 }}>KYC Requirement</p>
+                    <div 
+                      onClick={() => {
+                        const newStatus = { ...systemStatus, card_requires_kyc: !systemStatus.card_requires_kyc };
+                        setSystemStatus(newStatus);
+                        fetch('/api/admin/settings/system', {
+                          method: 'PUT',
+                          headers: { 'Content-Type': 'application/json', 'x-admin-key': adminKey },
+                          body: JSON.stringify(newStatus)
+                        });
+                      }}
+                      style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '8px 0', cursor: 'pointer' }}
+                    >
+                      <span style={{ color: C.text, fontSize: 14, fontWeight: 500 }}>
+                        {systemStatus.card_requires_kyc !== false ? '🔒 KYC Required' : '🔓 No KYC Needed'}
+                      </span>
+                      <div style={{ width: 44, height: 24, borderRadius: 12, background: systemStatus.card_requires_kyc !== false ? '#10b981' : '#6b7280', padding: 2 }}>
+                        <div style={{ width: 20, height: 20, borderRadius: 10, background: '#fff', transform: systemStatus.card_requires_kyc !== false ? 'translateX(20px)' : 'translateX(0)', transition: 'all 0.2s' }} />
+                      </div>
+                    </div>
+                    <p style={{ color: C.textMuted, fontSize: 11, marginTop: 6 }}>
+                      {systemStatus.card_requires_kyc !== false ? 'Users must verify identity before creating card' : 'Anyone can create a card (not recommended)'}
+                    </p>
+                  </div>
+                </div>
+
+                {/* Summary */}
+                <div style={{ marginTop: 16, padding: 12, background: 'rgba(139,92,246,0.1)', borderRadius: 10, border: '1px solid rgba(139,92,246,0.2)' }}>
+                  <p style={{ color: '#8B5CF6', fontSize: 13, fontWeight: 600, margin: 0 }}>
+                    💳 Current Config: {systemStatus.card_creation_fee > 0 ? `₦${systemStatus.card_creation_fee.toLocaleString()} creation fee` : 'Free creation'} • {systemStatus.card_funding_fee_percent || 2}% funding fee • {systemStatus.card_requires_kyc !== false ? 'KYC required' : 'No KYC'}
+                  </p>
                 </div>
               </div>
 

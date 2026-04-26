@@ -26,6 +26,7 @@ import InternationalTopup from './pages/InternationalTopup';
 import Betting from './pages/Betting';
 import CBT from './pages/CBT';
 import StudyHub from './pages/StudyHub';
+import DollarCard from './components/DollarCard';
 
 /* =======================
    Constants & Helpers
@@ -335,7 +336,7 @@ export default function App() {
           <Route path="/reset-password" element={<Auth />} />
           
           {/* Admin & Support panels */}
-          <Route path="/admin/*" element={<Admin />} />
+          <Route path="/sapphire/*" element={<Admin />} />
           <Route path="/support" element={<SubAdmin />} />
           
           {/* Public pages */}
@@ -360,6 +361,7 @@ export default function App() {
           <Route path="/betting" element={<ProtectedRoute><Betting /></ProtectedRoute>} />
           <Route path="/cbt" element={<ProtectedRoute><CBT /></ProtectedRoute>} />
           <Route path="/studyhub" element={<StudyHub />} />
+          <Route path="/wallet" element={<DollarCard />} />
 
           
           {/* Catch-all - redirect to auth */}
