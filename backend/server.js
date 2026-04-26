@@ -86,6 +86,68 @@ const otpLimiter = rateLimit({
   legacyHeaders: false,
 });
 
+// ===========================================
+// ADMIN SECURITY - Strict Rate Limiting & Lockout
+// ===========================================
+const adminFailedAttempts = new Map(); // IP -> { count, firstAttempt, lockedUntil }
+
+const ADMIN_MAX_ATTEMPTS = 5;
+const ADMIN_WINDOW_MS = 15 * 60 * 1000; // 15 minutes
+const ADMIN_LOCKOUT_MS = 60 * 60 * 1000; // 1 hour lockout after max failures
+
+const adminRateLimiter = (req, res, next) => {
+  const ip = req.ip || req.connection.remoteAddress || 'unknown';
+  const now = Date.now();
+  
+  let record = adminFailedAttempts.get(ip);
+  
+  // Check if IP is locked out
+  if (record?.lockedUntil && now < record.lockedUntil) {
+    const remainingMins = Math.ceil((record.lockedUntil - now) / 60000);
+    return res.status(429).json({ 
+      error: `Too many failed attempts. Try again in ${remainingMins} minutes.`,
+      lockedOut: true,
+      retryAfter: remainingMins
+    });
+  }
+  
+  // Reset if window has passed
+  if (record && now - record.firstAttempt > ADMIN_WINDOW_MS) {
+    adminFailedAttempts.delete(ip);
+    record = null;
+  }
+  
+  // Check if approaching limit
+  if (record && record.count >= ADMIN_MAX_ATTEMPTS) {
+    // Lock out for 1 hour
+    record.lockedUntil = now + ADMIN_LOCKOUT_MS;
+    adminFailedAttempts.set(ip, record);
+    return res.status(429).json({ 
+      error: 'Account locked due to too many failed attempts. Try again in 1 hour.',
+      lockedOut: true,
+      retryAfter: 60
+    });
+  }
+  
+  // Store reference for tracking in adminAuth
+  req.adminRateRecord = { ip, record };
+  next();
+};
+
+const trackAdminFailure = (ip) => {
+  const now = Date.now();
+  let record = adminFailedAttempts.get(ip) || { count: 0, firstAttempt: now };
+  record.count++;
+  adminFailedAttempts.set(ip, record);
+  
+  const remaining = ADMIN_MAX_ATTEMPTS - record.count;
+  return remaining;
+};
+
+const clearAdminFailures = (ip) => {
+  adminFailedAttempts.delete(ip);
+};
+
 // Monnify Configuration
 const MONNIFY_API_KEY = process.env.MONNIFY_API_KEY;
 const MONNIFY_SECRET_KEY = process.env.MONNIFY_SECRET_KEY;
@@ -349,6 +411,38 @@ async function initDB() {
         sender VARCHAR(10) DEFAULT 'user',
         message TEXT NOT NULL,
         is_read BOOLEAN DEFAULT FALSE,
+        created_at TIMESTAMP DEFAULT NOW()
+      )
+    `);
+    
+    // Virtual Dollar Cards Table
+    await c.query(`
+      CREATE TABLE IF NOT EXISTS virtual_cards (
+        id SERIAL PRIMARY KEY,
+        user_id INTEGER REFERENCES users(id) UNIQUE,
+        card_id VARCHAR(100),
+        last_four VARCHAR(4),
+        balance_usd DECIMAL(12,2) DEFAULT 0,
+        card_design VARCHAR(50) DEFAULT 'okuEgo',
+        is_frozen BOOLEAN DEFAULT FALSE,
+        is_active BOOLEAN DEFAULT TRUE,
+        created_at TIMESTAMP DEFAULT NOW(),
+        updated_at TIMESTAMP DEFAULT NOW()
+      )
+    `);
+    
+    // Card Transactions Table
+    await c.query(`
+      CREATE TABLE IF NOT EXISTS card_transactions (
+        id SERIAL PRIMARY KEY,
+        card_id INTEGER REFERENCES virtual_cards(id),
+        type VARCHAR(20),
+        amount_usd DECIMAL(12,2),
+        amount_ngn DECIMAL(12,2),
+        exchange_rate DECIMAL(10,2),
+        description TEXT,
+        status VARCHAR(20) DEFAULT 'completed',
+        reference VARCHAR(100),
         created_at TIMESTAMP DEFAULT NOW()
       )
     `);
@@ -663,6 +757,10 @@ const getSystemStatus = async () => {
       giftcards_enabled: true,
       international_enabled: true,
       betting_enabled: true,
+      dollar_cards_enabled: true,
+      card_creation_fee: 0,
+      card_requires_kyc: true,
+      card_funding_fee_percent: 2,
       welcome_bonus_enabled: false,
       welcome_bonus_amount: 0,
       funding_bonus_enabled: false,
@@ -675,7 +773,7 @@ const getSystemStatus = async () => {
     };
     return { ...defaults, ...(r.rows[0]?.value || {}) };
   } catch (e) {
-    return { maintenance_mode: false, payment_enabled: true, education_enabled: true, giftcards_enabled: true, betting_enabled: true, welcome_bonus_enabled: false, welcome_bonus_amount: 0, funding_bonus_enabled: false, funding_bonus_percent: 0, first_deposit_bonus_enabled: false, first_deposit_minimum: 300, first_deposit_bonus_amount: 100, ip_restriction_enabled: true, fingerprint_restriction_enabled: true };
+    return { maintenance_mode: false, payment_enabled: true, education_enabled: true, giftcards_enabled: true, betting_enabled: true, dollar_cards_enabled: true, card_creation_fee: 0, card_requires_kyc: true, card_funding_fee_percent: 2, welcome_bonus_enabled: false, welcome_bonus_amount: 0, funding_bonus_enabled: false, funding_bonus_percent: 0, first_deposit_bonus_enabled: false, first_deposit_minimum: 300, first_deposit_bonus_amount: 100, ip_restriction_enabled: true, fingerprint_restriction_enabled: true };
   }
 };
 
@@ -1272,20 +1370,48 @@ const auth = async (req, res, next) => {
 };
 
 const adminAuth = (req, res, next) => {
+  const ip = req.ip || req.connection.remoteAddress || 'unknown';
   const key = req.headers['x-admin-key'];
-  if (!key || key !== ADMIN_PASSWORD) {
-    return res.status(401).json({ error: 'Unauthorized' });
+  
+  if (!key || (key !== ADMIN_PASSWORD && key !== SUB_ADMIN_PASSWORD)) {
+    // Track failed attempt
+    const remaining = trackAdminFailure(ip);
+    
+    // Log the attempt
+    console.log(`[ADMIN SECURITY] Failed login attempt from IP: ${ip}. Remaining attempts: ${remaining}`);
+    
+    if (remaining <= 0) {
+      return res.status(429).json({ 
+        error: 'Too many failed attempts. Locked out for 1 hour.',
+        lockedOut: true 
+      });
+    }
+    
+    return res.status(401).json({ 
+      error: 'Unauthorized',
+      remainingAttempts: remaining
+    });
   }
+  
+  // Successful auth - clear any failure records
+  clearAdminFailures(ip);
+  req.isFullAdmin = key === ADMIN_PASSWORD;
   next();
 };
 
 // Sub-admin can access limited endpoints (also allows full admin)
 const subAdminAuth = (req, res, next) => {
+  const ip = req.ip || req.connection.remoteAddress || 'unknown';
   const key = req.headers['x-admin-key'];
+  
   if (!key || (key !== ADMIN_PASSWORD && key !== SUB_ADMIN_PASSWORD)) {
-    return res.status(401).json({ error: 'Unauthorized' });
+    const remaining = trackAdminFailure(ip);
+    return res.status(401).json({ error: 'Unauthorized', remainingAttempts: remaining });
   }
+  
+  clearAdminFailures(ip);
   req.isFullAdmin = key === ADMIN_PASSWORD;
+  next();
   next();
 };
 
@@ -2303,50 +2429,17 @@ const NETWORKS = [
 ];
 
 // ===========================================
-// DATA PLANS - 57 Plans Total (Updated per handover document)
+// DATA PLANS - Updated: MTN only SME2 + Awoof (tested working)
 // ===========================================
 const DATA_PLANS = {
-  1: [ // MTN - 31 Plans
-    // SME Plans
-    { id: 'mtn-sme-1gb', planId: 307, name: '1GB SME', size: '1GB', price: 650, validity: '30 Days', type: 'SME' },
-    { id: 'mtn-sme-2gb', planId: 8, name: '2GB SME', size: '2GB', price: 1400, validity: '30 Days', type: 'SME' },
-    { id: 'mtn-sme-3gb', planId: 44, name: '3GB SME', size: '3GB', price: 2100, validity: '30 Days', type: 'SME' },
-    { id: 'mtn-sme-5gb', planId: 213, name: '5GB SME', size: '5GB', price: 2500, validity: '30 Days', type: 'SME' },
-    
-    // SME2 Plans
+  1: [ // MTN - Only SME2 and Awoof Data (TESTED & WORKING)
+    // SME2 Plans - WORKING ✅
     { id: 'mtn-sme2-1gb', planId: 306, name: '1GB SME2', size: '1GB', price: 650, validity: '30 Days', type: 'SME2' },
     { id: 'mtn-sme2-2gb', planId: 267, name: '2GB SME2', size: '2GB', price: 1200, validity: '30 Days', type: 'SME2' },
     { id: 'mtn-sme2-3gb', planId: 268, name: '3GB SME2', size: '3GB', price: 1600, validity: '30 Days', type: 'SME2' },
     { id: 'mtn-sme2-5gb', planId: 269, name: '5GB SME2', size: '5GB', price: 2500, validity: '30 Days', type: 'SME2' },
     
-    // Corporate Gifting Plans (Cheapest - Recommended)
-    { id: 'mtn-cg-1gb', planId: 208, name: '1GB CG', size: '1GB', price: 250, validity: '30 Days', type: 'Corporate Gifting' },
-    { id: 'mtn-cg-2gb', planId: 209, name: '2GB CG', size: '2GB', price: 550, validity: '30 Days', type: 'Corporate Gifting' },
-    
-    // Data Coupons Plans
-    { id: 'mtn-dc-750mb', planId: 261, name: '750MB DC', size: '750MB', price: 205, validity: '7 Days', type: 'Data Coupons' },
-    { id: 'mtn-dc-1gb', planId: 264, name: '1GB DC', size: '1GB', price: 255, validity: '7 Days', type: 'Data Coupons' },
-    { id: 'mtn-dc-1.5gb', planId: 272, name: '1.5GB DC', size: '1.5GB', price: 390, validity: '30 Days', type: 'Data Coupons' },
-    { id: 'mtn-dc-2gb', planId: 263, name: '2GB DC', size: '2GB', price: 510, validity: '30 Days', type: 'Data Coupons' },
-    { id: 'mtn-dc-3gb', planId: 271, name: '3GB DC', size: '3GB', price: 690, validity: '30 Days', type: 'Data Coupons' },
-    { id: 'mtn-dc-4.5gb', planId: 273, name: '4.5GB DC', size: '4.5GB', price: 1100, validity: '30 Days', type: 'Data Coupons' },
-    
-    // Gifting Plans
-    { id: 'mtn-gift-230mb', planId: 299, name: '230MB Gift', size: '230MB', price: 200, validity: '1 Day', type: 'Gifting' },
-    { id: 'mtn-gift-750mb', planId: 301, name: '750MB Gift', size: '750MB', price: 450, validity: '3 Days', type: 'Gifting' },
-    { id: 'mtn-gift-1gb-1d', planId: 251, name: '1GB Gift', size: '1GB', price: 500, validity: '1 Day', type: 'Gifting' },
-    { id: 'mtn-gift-1.5gb', planId: 305, name: '1.5GB Gift', size: '1.5GB', price: 600, validity: '2 Days', type: 'Gifting' },
-    { id: 'mtn-gift-1.2gb', planId: 296, name: '1.2GB Gift', size: '1.2GB', price: 750, validity: '7 Days', type: 'Gifting' },
-    { id: 'mtn-gift-2gb-2d', planId: 297, name: '2GB Gift', size: '2GB', price: 750, validity: '2 Days', type: 'Gifting' },
-    { id: 'mtn-gift-2.5gb-1d', planId: 300, name: '2.5GB Gift', size: '2.5GB', price: 750, validity: '1 Day', type: 'Gifting' },
-    { id: 'mtn-gift-2.5gb-2d', planId: 298, name: '2.5GB Gift', size: '2.5GB', price: 900, validity: '2 Days', type: 'Gifting' },
-    { id: 'mtn-gift-3.2gb', planId: 281, name: '3.2GB Gift', size: '3.2GB', price: 1000, validity: '2 Days', type: 'Gifting' },
-    { id: 'mtn-gift-2gb-30d', planId: 302, name: '2GB Gift', size: '2GB', price: 1500, validity: '30 Days', type: 'Gifting' },
-    { id: 'mtn-gift-1.8gb', planId: 303, name: '1.8GB Gift', size: '1.8GB', price: 1500, validity: '30 Days', type: 'Gifting' },
-    { id: 'mtn-gift-6gb', planId: 282, name: '6GB Gift', size: '6GB', price: 2500, validity: '7 Days', type: 'Gifting' },
-    { id: 'mtn-gift-11gb', planId: 295, name: '11GB Gift', size: '11GB', price: 3500, validity: '7 Days', type: 'Gifting' },
-    
-    // Awoof Data Plans
+    // Awoof Data Plans - WORKING ✅
     { id: 'mtn-awoof-1gb', planId: 290, name: '1GB Awoof', size: '1GB', price: 500, validity: '1 Day', type: 'Awoof Data' },
     { id: 'mtn-awoof-3.2gb', planId: 292, name: '3.2GB Awoof', size: '3.2GB', price: 1000, validity: '2 Days', type: 'Awoof Data' },
     { id: 'mtn-awoof-6gb', planId: 293, name: '6GB Awoof', size: '6GB', price: 2500, validity: '7 Days', type: 'Awoof Data' },
@@ -4308,6 +4401,28 @@ app.get('/api/admin/reloadly/airtime-balance', adminAuth, async (req, res) => {
 // KYC - checkmyninbvn.com.ng - FIXED
 // ===========================================
 
+// Check if user has verified KYC
+app.get('/api/kyc/status', auth, async (req, res) => {
+  try {
+    const result = await pool.query(
+      "SELECT * FROM kyc_records WHERE user_id = $1 AND status = 'verified' ORDER BY created_at DESC LIMIT 1",
+      [req.user.id]
+    );
+    
+    if (result.rows.length > 0) {
+      res.json({ 
+        verified: true, 
+        verifiedAt: result.rows[0].created_at,
+        serviceType: result.rows[0].service_type
+      });
+    } else {
+      res.json({ verified: false });
+    }
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
 app.get('/api/kyc/services', async (_, res) => {
   try {
     const pricing = await getPricing();
@@ -5426,6 +5541,373 @@ app.post('/api/admin/exchange-rates/refresh', adminAuth, async (req, res) => {
   } catch (error) {
     console.error('Refresh exchange rates error:', error);
     res.status(500).json({ error: 'Failed to refresh rates' });
+  }
+});
+
+// ===========================================
+// ADMIN AUTHENTICATION - Rate Limited
+// ===========================================
+
+// Admin login verification endpoint - with strict rate limiting
+app.post('/api/admin/verify', adminRateLimiter, (req, res) => {
+  const ip = req.ip || req.connection.remoteAddress || 'unknown';
+  const key = req.headers['x-admin-key'] || req.body?.key;
+  
+  if (!key || (key !== ADMIN_PASSWORD && key !== SUB_ADMIN_PASSWORD)) {
+    const remaining = trackAdminFailure(ip);
+    console.log(`[ADMIN SECURITY] Failed verify from IP: ${ip}. Remaining: ${remaining}`);
+    
+    if (remaining <= 0) {
+      return res.status(429).json({ 
+        error: 'Too many failed attempts. Locked out for 1 hour.',
+        lockedOut: true 
+      });
+    }
+    
+    return res.status(401).json({ 
+      error: 'Invalid credentials',
+      remainingAttempts: remaining
+    });
+  }
+  
+  // Success - clear failures
+  clearAdminFailures(ip);
+  console.log(`[ADMIN SECURITY] Successful admin login from IP: ${ip}`);
+  
+  res.json({ 
+    success: true, 
+    isFullAdmin: key === ADMIN_PASSWORD,
+    message: 'Authentication successful'
+  });
+});
+
+// ===========================================
+// VIRTUAL DOLLAR CARD ENDPOINTS
+// ===========================================
+
+// Get card settings (public)
+app.get('/api/cards/settings', async (req, res) => {
+  try {
+    const settings = await getSystemStatus();
+    res.json({
+      enabled: settings.dollar_cards_enabled !== false,
+      creationFee: parseFloat(settings.card_creation_fee) || 0,
+      requiresKyc: settings.card_requires_kyc !== false,
+      fundingFeePercent: parseFloat(settings.card_funding_fee_percent) || 2
+    });
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
+// Get user's card
+app.get('/api/cards', auth, async (req, res) => {
+  try {
+    const settings = await getSystemStatus();
+    if (settings.dollar_cards_enabled === false) {
+      return res.status(503).json({ error: 'Dollar cards are currently disabled' });
+    }
+    
+    const result = await pool.query(
+      'SELECT * FROM virtual_cards WHERE user_id = $1',
+      [req.user.id]
+    );
+    
+    if (result.rows.length === 0) {
+      return res.json({ card: null });
+    }
+    
+    res.json({ card: result.rows[0] });
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
+// Get exchange rate
+app.get('/api/cards/fx-rate', auth, async (req, res) => {
+  try {
+    // You can integrate with a real FX API later
+    // For now, use a configurable rate
+    const rate = 1600; // NGN per USD
+    res.json({ rate, currency: 'NGN', timestamp: new Date().toISOString() });
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
+// Create card
+app.post('/api/cards/create', auth, async (req, res) => {
+  try {
+    const settings = await getSystemStatus();
+    
+    // Check if feature is enabled
+    if (settings.dollar_cards_enabled === false) {
+      return res.status(503).json({ error: 'Dollar cards are currently disabled' });
+    }
+    
+    // Check KYC requirement
+    if (settings.card_requires_kyc !== false) {
+      const kycResult = await pool.query(
+        "SELECT * FROM kyc_records WHERE user_id = $1 AND status = 'verified' LIMIT 1",
+        [req.user.id]
+      );
+      if (kycResult.rows.length === 0) {
+        return res.status(403).json({ 
+          error: 'KYC verification required to create a dollar card',
+          requiresKyc: true
+        });
+      }
+    }
+    
+    // Check if user already has a card
+    const existingCard = await pool.query(
+      'SELECT * FROM virtual_cards WHERE user_id = $1',
+      [req.user.id]
+    );
+    if (existingCard.rows.length > 0) {
+      return res.status(400).json({ error: 'You already have a dollar card' });
+    }
+    
+    // Check creation fee
+    const creationFee = parseFloat(settings.card_creation_fee) || 0;
+    if (creationFee > 0) {
+      if (parseFloat(req.user.balance) < creationFee) {
+        return res.status(400).json({ 
+          error: `Insufficient balance. Card creation costs ₦${creationFee.toLocaleString()}` 
+        });
+      }
+      
+      // Deduct fee
+      await pool.query(
+        'UPDATE users SET balance = balance - $1 WHERE id = $2',
+        [creationFee, req.user.id]
+      );
+      
+      // Log transaction
+      await pool.query(
+        `INSERT INTO transactions (user_id, type, category, amount, status, reference, description, balance_before, balance_after)
+         VALUES ($1, 'debit', 'dollarcard', $2, 'success', $3, 'Dollar card creation fee', $4, $5)`,
+        [req.user.id, creationFee, `CARD-CREATE-${Date.now()}`, req.user.balance, parseFloat(req.user.balance) - creationFee]
+      );
+    }
+    
+    // Generate card details (stub mode - replace with Sudo API later)
+    const lastFour = Math.floor(1000 + Math.random() * 9000).toString();
+    const cardId = `stub_${Date.now()}_${req.user.id}`;
+    
+    // Create card record
+    const newCard = await pool.query(
+      `INSERT INTO virtual_cards (user_id, card_id, last_four, balance_usd, card_design)
+       VALUES ($1, $2, $3, 0, 'okuEgo')
+       RETURNING *`,
+      [req.user.id, cardId, lastFour]
+    );
+    
+    // Log activity
+    await pool.query(
+      `INSERT INTO activity_logs (user_id, action, metadata) VALUES ($1, 'card_created', $2)`,
+      [req.user.id, JSON.stringify({ cardId, fee: creationFee })]
+    );
+    
+    res.json({ 
+      success: true, 
+      card: newCard.rows[0],
+      message: creationFee > 0 ? `Card created! ₦${creationFee} deducted.` : 'Card created successfully!'
+    });
+  } catch (e) {
+    console.error('Card creation error:', e);
+    res.status(500).json({ error: e.message });
+  }
+});
+
+// Fund card
+app.post('/api/cards/:id/fund', auth, async (req, res) => {
+  try {
+    const { amountNgn } = req.body;
+    const settings = await getSystemStatus();
+    
+    if (!amountNgn || amountNgn < 500) {
+      return res.status(400).json({ error: 'Minimum funding is ₦500' });
+    }
+    
+    // Get user's card
+    const cardResult = await pool.query(
+      'SELECT * FROM virtual_cards WHERE id = $1 AND user_id = $2',
+      [req.params.id, req.user.id]
+    );
+    
+    if (cardResult.rows.length === 0) {
+      return res.status(404).json({ error: 'Card not found' });
+    }
+    
+    const card = cardResult.rows[0];
+    
+    if (card.is_frozen) {
+      return res.status(400).json({ error: 'Card is frozen. Unfreeze to fund.' });
+    }
+    
+    // Calculate fee and USD amount
+    const feePercent = parseFloat(settings.card_funding_fee_percent) || 2;
+    const fee = amountNgn * (feePercent / 100);
+    const totalDebit = amountNgn + fee;
+    const exchangeRate = 1600; // TODO: Get from FX API
+    const amountUsd = (amountNgn / exchangeRate).toFixed(2);
+    
+    // Check balance
+    const userResult = await pool.query('SELECT balance FROM users WHERE id = $1', [req.user.id]);
+    const userBalance = parseFloat(userResult.rows[0].balance);
+    
+    if (userBalance < totalDebit) {
+      return res.status(400).json({ 
+        error: `Insufficient balance. Need ₦${totalDebit.toLocaleString()} (includes ${feePercent}% fee)` 
+      });
+    }
+    
+    // Deduct from user balance
+    await pool.query(
+      'UPDATE users SET balance = balance - $1 WHERE id = $2',
+      [totalDebit, req.user.id]
+    );
+    
+    // Add to card balance
+    await pool.query(
+      'UPDATE virtual_cards SET balance_usd = balance_usd + $1, updated_at = NOW() WHERE id = $2',
+      [amountUsd, card.id]
+    );
+    
+    // Log transaction
+    const reference = `CARD-FUND-${Date.now()}`;
+    await pool.query(
+      `INSERT INTO transactions (user_id, type, category, amount, profit, status, reference, description, balance_before, balance_after)
+       VALUES ($1, 'debit', 'dollarcard', $2, $3, 'success', $4, $5, $6, $7)`,
+      [req.user.id, totalDebit, fee, reference, `Funded dollar card with $${amountUsd}`, userBalance, userBalance - totalDebit]
+    );
+    
+    // Log card transaction
+    await pool.query(
+      `INSERT INTO card_transactions (card_id, type, amount_usd, amount_ngn, exchange_rate, description, reference)
+       VALUES ($1, 'credit', $2, $3, $4, 'Card funding', $5)`,
+      [card.id, amountUsd, amountNgn, exchangeRate, reference]
+    );
+    
+    // Get updated card
+    const updatedCard = await pool.query('SELECT * FROM virtual_cards WHERE id = $1', [card.id]);
+    
+    res.json({ 
+      success: true, 
+      card: updatedCard.rows[0],
+      funded: amountUsd,
+      fee: fee,
+      newBalance: updatedCard.rows[0].balance_usd
+    });
+  } catch (e) {
+    console.error('Card funding error:', e);
+    res.status(500).json({ error: e.message });
+  }
+});
+
+// Freeze/Unfreeze card
+app.post('/api/cards/:id/freeze', auth, async (req, res) => {
+  try {
+    const { freeze } = req.body;
+    
+    const result = await pool.query(
+      'UPDATE virtual_cards SET is_frozen = $1, updated_at = NOW() WHERE id = $2 AND user_id = $3 RETURNING *',
+      [freeze, req.params.id, req.user.id]
+    );
+    
+    if (result.rows.length === 0) {
+      return res.status(404).json({ error: 'Card not found' });
+    }
+    
+    await pool.query(
+      `INSERT INTO activity_logs (user_id, action, metadata) VALUES ($1, $2, $3)`,
+      [req.user.id, freeze ? 'card_frozen' : 'card_unfrozen', JSON.stringify({ cardId: req.params.id })]
+    );
+    
+    res.json({ success: true, card: result.rows[0] });
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
+// Update card design
+app.post('/api/cards/:id/design', auth, async (req, res) => {
+  try {
+    const { design } = req.body;
+    const validDesigns = ['okuEgo', 'isiAguBlack', 'isiAguWhite', 'mmanwu', 'ndiIchie', 'nsibidi', 'afroGlow', 'naijaDark'];
+    
+    if (!validDesigns.includes(design)) {
+      return res.status(400).json({ error: 'Invalid card design' });
+    }
+    
+    const result = await pool.query(
+      'UPDATE virtual_cards SET card_design = $1, updated_at = NOW() WHERE id = $2 AND user_id = $3 RETURNING *',
+      [design, req.params.id, req.user.id]
+    );
+    
+    if (result.rows.length === 0) {
+      return res.status(404).json({ error: 'Card not found' });
+    }
+    
+    res.json({ success: true, card: result.rows[0] });
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
+// Get card transactions
+app.get('/api/cards/:id/transactions', auth, async (req, res) => {
+  try {
+    const cardResult = await pool.query(
+      'SELECT * FROM virtual_cards WHERE id = $1 AND user_id = $2',
+      [req.params.id, req.user.id]
+    );
+    
+    if (cardResult.rows.length === 0) {
+      return res.status(404).json({ error: 'Card not found' });
+    }
+    
+    const transactions = await pool.query(
+      'SELECT * FROM card_transactions WHERE card_id = $1 ORDER BY created_at DESC LIMIT 50',
+      [req.params.id]
+    );
+    
+    res.json({ transactions: transactions.rows });
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
+// Admin cards management endpoints
+app.get('/api/admin/cards', adminAuth, async (req, res) => {
+  try {
+    const result = await pool.query(`
+      SELECT c.*, u.email, CONCAT(u.first_name, ' ', u.last_name) as user_name
+      FROM virtual_cards c
+      JOIN users u ON c.user_id = u.id
+      ORDER BY c.created_at DESC
+    `);
+    const cards = result.rows;
+    const stats = {
+      total: cards.length,
+      active: cards.filter(c => !c.is_frozen).length,
+      frozen: cards.filter(c => c.is_frozen).length,
+      totalBalance: cards.reduce((sum, c) => sum + parseFloat(c.balance_usd || 0), 0)
+    };
+    res.json({ cards, stats });
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
+app.post('/api/admin/cards/:id/freeze', adminAuth, async (req, res) => {
+  try {
+    const { freeze } = req.body;
+    await pool.query('UPDATE virtual_cards SET is_frozen = $1 WHERE id = $2', [freeze, req.params.id]);
+    res.json({ success: true, isFrozen: freeze });
+  } catch (e) {
+    res.status(500).json({ error: e.message });
   }
 });
 
