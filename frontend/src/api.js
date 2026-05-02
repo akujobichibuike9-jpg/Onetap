@@ -1,7 +1,7 @@
 import axios from 'axios';
 
 const api = axios.create({
-  baseURL:'http://localhost:5000/api',
+  baseURL:'https://onetap-production-544b.up.railway.app/api',
   timeout: 60000,
   headers: { 'Content-Type': 'application/json' }
 });
