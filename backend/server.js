@@ -5693,13 +5693,17 @@ app.post('/api/cards/create', auth, async (req, res) => {
     // Generate card details (stub mode - replace with Sudo API later)
     const lastFour = Math.floor(1000 + Math.random() * 9000).toString();
     const cardId = `stub_${Date.now()}_${req.user.id}`;
+    const { design } = req.body;
+    const validDesigns = ['obsidian', 'emerald', 'ruby', 'sapphire', 'gold', 'amethyst', 'rose', 'platinum'];
+  
+    const cardDesign = validDesigns.includes(design) ? design : 'okuEgo';
     
     // Create card record
     const newCard = await pool.query(
       `INSERT INTO virtual_cards (user_id, card_id, last_four, balance_usd, card_design)
-       VALUES ($1, $2, $3, 0, 'okuEgo')
+       VALUES ($1, $2, $3, 0, $4)
        RETURNING *`,
-      [req.user.id, cardId, lastFour]
+      [req.user.id, cardId, lastFour, cardDesign]
     );
     
     // Log activity
@@ -5834,7 +5838,7 @@ app.post('/api/cards/:id/freeze', auth, async (req, res) => {
 app.post('/api/cards/:id/design', auth, async (req, res) => {
   try {
     const { design } = req.body;
-    const validDesigns = ['okuEgo', 'isiAguBlack', 'isiAguWhite', 'mmanwu', 'ndiIchie', 'nsibidi', 'afroGlow', 'naijaDark'];
+    const validDesigns = ['obsidian', 'emerald', 'ruby', 'sapphire', 'gold', 'amethyst', 'rose', 'platinum'];
     
     if (!validDesigns.includes(design)) {
       return res.status(400).json({ error: 'Invalid card design' });
@@ -6660,15 +6664,19 @@ app.delete('/api/admin/support/conversation/:userId', adminAuth, async (req, res
 // ===========================================
 
 // Sub-admin: Login verification
-app.post('/api/subadmin/login', (req, res) => {
+app.post('/api/subadmin/login', adminRateLimiter, (req, res) => {
   const { password } = req.body;
+  const ip = req.ip || req.connection.remoteAddress || 'unknown';
+  
   if (password === SUB_ADMIN_PASSWORD) {
+    clearAdminFailures(ip);
     res.json({ success: true, key: SUB_ADMIN_PASSWORD });
   } else if (password === ADMIN_PASSWORD) {
-    // If full admin logs into sub-admin panel, redirect them
+    clearAdminFailures(ip);
     res.json({ success: true, key: SUB_ADMIN_PASSWORD, isFullAdmin: true });
   } else {
-    res.status(401).json({ error: 'Invalid password' });
+    const remaining = trackAdminFailure(ip);
+    res.status(401).json({ error: 'Invalid password', remainingAttempts: remaining });
   }
 });
 
@@ -6966,6 +6974,7 @@ app.post('/api/admin/approve-action/:id', adminAuth, async (req, res) => {
       await pool.query('UPDATE users SET status = $1 WHERE id = $2', ['active', action.target_user_id]);
     } else if (action.action_type === 'delete') {
       // Delete user's data in order (foreign key constraints)
+      await pool.query('DELETE FROM pending_actions WHERE target_user_id = $1', [action.target_user_id]);
       await pool.query('DELETE FROM transactions WHERE user_id = $1', [action.target_user_id]);
       await pool.query('DELETE FROM support_messages WHERE user_id = $1', [action.target_user_id]);
       await pool.query('DELETE FROM activity_logs WHERE user_id = $1', [action.target_user_id]);
