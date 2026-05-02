@@ -2,8 +2,223 @@ import { useState, useEffect, useRef } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
 import api from '../api';
 import { C, formatNaira, useUser, OneTapLogo } from '../App';
-import { Home, Clock, User, Phone, Wifi, Zap, Tv, Shield, Sparkles, Send, X, Plus, ChevronRight, Bell, Info, AlertTriangle, GraduationCap, Globe, Copy, Check, Eye, EyeOff, ArrowUpRight, ArrowDownLeft, CreditCard, Settings, Search, UserCheck, Loader, ArrowRight, BookOpen, Brain, RefreshCw, MessageCircle } from 'lucide-react';
+import { Home, Clock, User, Phone, Wifi, Zap, Tv, Shield, Sparkles, Send, X, Plus, ChevronRight, Bell, Info, AlertTriangle, GraduationCap, Globe, Copy, Check, Eye, EyeOff, ArrowUpRight, ArrowDownLeft, CreditCard, Settings, Search, UserCheck, Loader, ArrowRight, BookOpen, Brain, RefreshCw, MessageCircle, Snowflake, Flame } from 'lucide-react';
 import { Gift } from 'lucide-react';
+
+// Liquid Glass Card Designs - Portrait orientation
+const CARD_DESIGNS = {
+  obsidian: { name: 'Obsidian', code: 'OBS', bg: 'linear-gradient(180deg, #1a1a2e 0%, #16213e 50%, #0f0f23 100%)', glass: 'rgba(255,255,255,0.15)', accent: '#fff' },
+  emerald: { name: 'Emerald', code: 'EMD', bg: 'linear-gradient(180deg, #064e3b 0%, #047857 50%, #065f46 100%)', glass: 'rgba(255,255,255,0.2)', accent: '#10B981' },
+  ruby: { name: 'Ruby', code: 'RBY', bg: 'linear-gradient(180deg, #7f1d1d 0%, #b91c1c 50%, #991b1b 100%)', glass: 'rgba(255,255,255,0.18)', accent: '#EF4444' },
+  sapphire: { name: 'Sapphire', code: 'SPH', bg: 'linear-gradient(180deg, #1e3a5f 0%, #1e40af 50%, #1e3a8a 100%)', glass: 'rgba(255,255,255,0.18)', accent: '#3B82F6' },
+  gold: { name: 'Gold', code: 'GLD', bg: 'linear-gradient(180deg, #78350f 0%, #b45309 50%, #92400e 100%)', glass: 'rgba(255,255,255,0.22)', accent: '#F59E0B' },
+  amethyst: { name: 'Amethyst', code: 'AMT', bg: 'linear-gradient(180deg, #4c1d95 0%, #7c3aed 50%, #6d28d9 100%)', glass: 'rgba(255,255,255,0.18)', accent: '#8B5CF6' },
+  rose: { name: 'Rose', code: 'RSE', bg: 'linear-gradient(180deg, #831843 0%, #db2777 50%, #be185d 100%)', glass: 'rgba(255,255,255,0.18)', accent: '#EC4899' },
+  platinum: { name: 'Platinum', code: 'PLT', bg: 'linear-gradient(180deg, #374151 0%, #6b7280 50%, #4b5563 100%)', glass: 'rgba(255,255,255,0.25)', accent: '#E5E7EB' },
+};
+
+// Dollar Card Component - Portrait Liquid Glass Design
+const DollarCard = ({ user, refreshUser, formatNaira }) => {
+  const [card, setCard] = useState(null);
+  const [settings, setSettings] = useState({ card_creation_fee: 0, card_funding_min: 500 });
+  const [selectedDesign, setSelectedDesign] = useState('obsidian');
+  const [loading, setLoading] = useState(true);
+  const [showCreateModal, setShowCreateModal] = useState(false);
+  const [showFundModal, setShowFundModal] = useState(false);
+  const [showDetailsModal, setShowDetailsModal] = useState(false);
+  const [creating, setCreating] = useState(false);
+  const [funding, setFunding] = useState(false);
+  const [fundAmount, setFundAmount] = useState('');
+  const [fundError, setFundError] = useState('');
+  const [error, setError] = useState('');
+  const [hidden, setHidden] = useState(false);
+
+  useEffect(() => { loadCardData(); }, []);
+
+  const loadCardData = async () => {
+    try {
+      const [cardRes, settingsRes] = await Promise.all([
+        api.get('/cards').catch(() => null),
+        api.get('/cards/settings').catch(() => null)
+      ]);
+      if (cardRes?.data?.card) {
+        setCard(cardRes.data.card);
+        if (cardRes.data.card.card_design) setSelectedDesign(cardRes.data.card.card_design);
+      }
+      if (settingsRes?.data) setSettings(prev => ({ ...prev, ...settingsRes.data }));
+    } catch (e) {
+      setHidden(true);
+    }
+    setLoading(false);
+  };
+
+  const createCard = async () => {
+    setCreating(true);
+    setError('');
+    try {
+      const res = await api.post('/cards/create', { design: selectedDesign });
+      if (res.data?.card) {
+        setCard(res.data.card);
+        setShowCreateModal(false);
+        if (refreshUser) refreshUser();
+      }
+    } catch (e) {
+      setError(e.response?.data?.error || 'Failed to create card');
+    }
+    setCreating(false);
+  };
+
+  const fundCard = async () => {
+    const amount = parseFloat(fundAmount);
+    const minAmount = settings.card_funding_min || 500;
+    if (!amount || amount < minAmount) { setFundError('Minimum funding is ' + formatNaira(minAmount)); return; }
+    if (amount > (user?.balance || 0)) { setFundError('Insufficient balance'); return; }
+    setFunding(true);
+    setFundError('');
+    try {
+      const res = await api.post('/cards/' + card.id + '/fund', { amount_ngn: amount });
+      if (res.data?.card) {
+        setCard(res.data.card);
+        setShowFundModal(false);
+        setFundAmount('');
+        if (refreshUser) refreshUser();
+      }
+    } catch (e) {
+      setFundError(e.response?.data?.error || 'Funding failed');
+    }
+    setFunding(false);
+  };
+
+  const toggleFreeze = async () => {
+    try {
+      const res = await api.post('/cards/' + card.id + '/freeze', { freeze: !card.is_frozen });
+      if (res.data?.card) setCard(res.data.card);
+    } catch (e) {}
+  };
+
+  const design = CARD_DESIGNS[selectedDesign] || CARD_DESIGNS.obsidian;
+  if (hidden || loading) return null;
+  const cardNumber = card ? `5399  XXXX  XXXX  ${card.last_four || '0000'}` : '';
+  const expDate = card?.expiry || '12/28';
+
+  return (
+    <div style={{ padding: '0 20px', marginBottom: 24 }}>
+      <p style={{ color: 'rgba(255,255,255,0.5)', fontSize: 12, fontWeight: 600, marginBottom: 16, textTransform: 'uppercase', letterSpacing: '1px' }}>💳 DOLLAR CARD</p>
+      
+      {card ? (
+        <div style={{ display: 'flex', gap: 16, alignItems: 'flex-start' }}>
+          {/* Portrait Card */}
+          <div onClick={() => setShowDetailsModal(true)} style={{ width: 180, height: 280, borderRadius: 20, background: design.bg, position: 'relative', overflow: 'hidden', cursor: 'pointer', boxShadow: '0 20px 60px rgba(0,0,0,0.5)', opacity: card.is_frozen ? 0.6 : 1, flexShrink: 0 }}>
+            {/* Liquid Glass Effects - Enhanced */}
+            <div style={{ position: 'absolute', top: '-10%', left: '-30%', width: '160%', height: '70%', background: 'radial-gradient(ellipse at center, ' + design.glass + ' 0%, transparent 60%)', transform: 'rotate(-20deg)', pointerEvents: 'none' }} />
+            <div style={{ position: 'absolute', bottom: '-20%', right: '-40%', width: '140%', height: '80%', background: 'radial-gradient(ellipse at center, ' + design.glass + ' 0%, transparent 55%)', transform: 'rotate(25deg)', pointerEvents: 'none' }} />
+            <div style={{ position: 'absolute', top: '30%', left: '50%', width: '80%', height: '40%', background: 'radial-gradient(circle, rgba(255,255,255,0.08) 0%, transparent 70%)', transform: 'translateX(-50%)', pointerEvents: 'none' }} />
+            {card.is_frozen && <div style={{ position: 'absolute', top: 12, right: 12, background: 'rgba(59,130,246,0.9)', padding: '3px 8px', borderRadius: 6, fontSize: 9, fontWeight: 700, color: '#fff', display: 'flex', alignItems: 'center', gap: 3 }}><Snowflake size={9} /> FROZEN</div>}
+            <div style={{ padding: 16, height: '100%', display: 'flex', flexDirection: 'column', position: 'relative', zIndex: 1 }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 'auto' }}>
+                <div>
+                  <p style={{ fontSize: 20, fontWeight: 800, color: design.accent, letterSpacing: 2 }}>{design.code}</p>
+                  <p style={{ fontSize: 8, color: 'rgba(255,255,255,0.5)', marginTop: 2 }}>OneTap • {design.code} CARD</p>
+                </div>
+                <div style={{ width: 28, height: 20, background: 'linear-gradient(135deg, #FFD700, #FFA500)', borderRadius: 3 }} />
+              </div>
+              <div style={{ marginTop: 'auto', marginBottom: 16 }}>
+                <p style={{ fontSize: 11, fontFamily: 'monospace', color: '#fff', letterSpacing: 1, lineHeight: 1.8 }}>{cardNumber.split('  ').map((g, i) => <span key={i} style={{ display: 'block' }}>{g}</span>)}</p>
+              </div>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end' }}>
+                <div><p style={{ fontSize: 8, color: 'rgba(255,255,255,0.5)', marginBottom: 1 }}>Holder</p><p style={{ fontSize: 9, fontWeight: 600, color: '#fff', textTransform: 'uppercase' }}>{user?.name?.split(' ')[0] || 'USER'}</p></div>
+                <div style={{ textAlign: 'right' }}><p style={{ fontSize: 8, color: 'rgba(255,255,255,0.5)', marginBottom: 1 }}>Exp</p><p style={{ fontSize: 9, fontWeight: 600, color: '#fff' }}>{expDate}</p></div>
+              </div>
+            </div>
+          </div>
+          {/* Right Side */}
+          <div style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: 10 }}>
+            <div style={{ background: 'rgba(255,255,255,0.03)', borderRadius: 14, padding: 16, border: '1px solid rgba(255,255,255,0.06)' }}>
+              <p style={{ fontSize: 10, color: 'rgba(255,255,255,0.5)', marginBottom: 4 }}>Available</p>
+              <p style={{ fontSize: 24, fontWeight: 700, color: '#fff' }}>${parseFloat(card.balance_usd || 0).toFixed(2)}</p>
+            </div>
+            <button onClick={() => { setFundAmount(''); setFundError(''); setShowFundModal(true); }} disabled={card.is_frozen} style={{ padding: 12, borderRadius: 10, background: card.is_frozen ? 'rgba(255,255,255,0.05)' : 'linear-gradient(135deg, #10B981, #06B6D4)', border: 'none', color: '#fff', fontSize: 13, fontWeight: 600, cursor: card.is_frozen ? 'not-allowed' : 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6 }}><Plus size={16} /> Fund</button>
+            <button onClick={toggleFreeze} style={{ padding: 12, borderRadius: 10, background: 'rgba(255,255,255,0.05)', border: '1px solid rgba(255,255,255,0.1)', color: '#fff', fontSize: 13, fontWeight: 600, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6 }}>{card.is_frozen ? <><Flame size={16} /> Unfreeze</> : <><Snowflake size={16} /> Freeze</>}</button>
+            <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap', marginTop: 4 }}>
+              {Object.entries(CARD_DESIGNS).map(([key, d]) => (<button key={key} onClick={() => { setSelectedDesign(key); api.post('/cards/' + card.id + '/design', { design: key }).catch(() => {}); }} title={d.name} style={{ width: 22, height: 22, borderRadius: 5, background: d.bg, border: selectedDesign === key ? '2px solid #fff' : '2px solid transparent', cursor: 'pointer', transform: selectedDesign === key ? 'scale(1.15)' : 'scale(1)' }} />))}
+            </div>
+          </div>
+        </div>
+      ) : (
+        <button onClick={() => setShowCreateModal(true)} style={{ width: '100%', padding: 28, borderRadius: 18, background: 'rgba(255,255,255,0.02)', border: '2px dashed rgba(255,255,255,0.1)', color: 'rgba(255,255,255,0.5)', fontSize: 14, cursor: 'pointer', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 10 }}>
+          <CreditCard size={36} style={{ opacity: 0.4 }} />
+          <span>Create Virtual Dollar Card</span>
+          <span style={{ fontSize: 11, opacity: 0.6 }}>{settings.card_creation_fee > 0 ? formatNaira(settings.card_creation_fee) : 'Free'}</span>
+        </button>
+      )}
+
+      {/* CREATE MODAL */}
+      {showCreateModal && (
+        <div onClick={() => setShowCreateModal(false)} style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.9)', backdropFilter: 'blur(10px)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1000, padding: 20 }}>
+          <div onClick={e => e.stopPropagation()} style={{ width: '100%', maxWidth: 400, background: '#12121a', borderRadius: 20, overflow: 'hidden', border: '1px solid rgba(255,255,255,0.08)' }}>
+            <div style={{ padding: 20, borderBottom: '1px solid rgba(255,255,255,0.06)', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <h2 style={{ fontSize: 18, fontWeight: 700, color: '#fff' }}>Create New Card</h2>
+              <button onClick={() => setShowCreateModal(false)} style={{ background: 'rgba(255,255,255,0.1)', border: 'none', borderRadius: 8, width: 32, height: 32, cursor: 'pointer', color: '#fff', display: 'flex', alignItems: 'center', justifyContent: 'center' }}><X size={16} /></button>
+            </div>
+            <div style={{ padding: 20 }}>
+              <div style={{ display: 'flex', justifyContent: 'center', marginBottom: 20 }}>
+                <div style={{ width: 120, height: 180, borderRadius: 14, background: CARD_DESIGNS[selectedDesign].bg, position: 'relative', overflow: 'hidden', boxShadow: '0 16px 32px rgba(0,0,0,0.4)' }}>
+                  <div style={{ position: 'absolute', top: '15%', left: '-20%', width: '140%', height: '50%', background: 'radial-gradient(ellipse, ' + CARD_DESIGNS[selectedDesign].glass + ' 0%, transparent 70%)', transform: 'rotate(-15deg)' }} />
+                  <div style={{ padding: 12, height: '100%', display: 'flex', flexDirection: 'column', position: 'relative', zIndex: 1 }}>
+                    <p style={{ fontSize: 16, fontWeight: 800, color: CARD_DESIGNS[selectedDesign].accent, letterSpacing: 2 }}>{CARD_DESIGNS[selectedDesign].code}</p>
+                    <p style={{ fontSize: 7, color: 'rgba(255,255,255,0.5)' }}>OneTap CARD</p>
+                    <div style={{ marginTop: 'auto' }}><p style={{ fontSize: 8, fontFamily: 'monospace', color: '#fff', opacity: 0.6 }}>XXXX XXXX</p><p style={{ fontSize: 8, fontFamily: 'monospace', color: '#fff', opacity: 0.6 }}>XXXX XXXX</p></div>
+                  </div>
+                </div>
+              </div>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 8, marginBottom: 20 }}>
+                {Object.entries(CARD_DESIGNS).map(([key, d]) => (<button key={key} onClick={() => setSelectedDesign(key)} style={{ padding: 10, borderRadius: 10, background: d.bg, border: selectedDesign === key ? '2px solid #fff' : '2px solid transparent', cursor: 'pointer', aspectRatio: '1', display: 'flex', alignItems: 'center', justifyContent: 'center' }}><p style={{ fontWeight: 800, fontSize: 10, color: d.accent }}>{d.code}</p></button>))}
+              </div>
+              {error && <p style={{ color: '#EF4444', fontSize: 12, marginBottom: 12, textAlign: 'center' }}>{error}</p>}
+              <button onClick={createCard} disabled={creating} style={{ width: '100%', padding: 14, borderRadius: 12, background: creating ? 'rgba(255,255,255,0.05)' : 'linear-gradient(135deg, #8B5CF6, #6366F1)', border: 'none', color: '#fff', fontSize: 14, fontWeight: 600, cursor: creating ? 'not-allowed' : 'pointer' }}>{creating ? 'Creating...' : 'Create Card'}</button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* FUND MODAL */}
+      {showFundModal && (
+        <div onClick={() => setShowFundModal(false)} style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.9)', backdropFilter: 'blur(10px)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1000, padding: 20 }}>
+          <div onClick={e => e.stopPropagation()} style={{ width: '100%', maxWidth: 360, background: '#12121a', borderRadius: 20, overflow: 'hidden', border: '1px solid rgba(255,255,255,0.08)' }}>
+            <div style={{ padding: 20, borderBottom: '1px solid rgba(255,255,255,0.06)', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <h2 style={{ fontSize: 18, fontWeight: 700, color: '#fff' }}>Fund Dollar Card</h2>
+              <button onClick={() => setShowFundModal(false)} style={{ background: 'rgba(255,255,255,0.1)', border: 'none', borderRadius: 8, width: 32, height: 32, cursor: 'pointer', color: '#fff', display: 'flex', alignItems: 'center', justifyContent: 'center' }}><X size={16} /></button>
+            </div>
+            <div style={{ padding: 20 }}>
+              <input type="number" value={fundAmount} onChange={e => { setFundAmount(e.target.value); setFundError(''); }} placeholder="Amount in Naira" style={{ width: '100%', padding: 16, borderRadius: 12, background: 'rgba(255,255,255,0.05)', border: '1px solid rgba(255,255,255,0.1)', color: '#fff', fontSize: 20, fontWeight: 600, textAlign: 'center', marginBottom: 10, boxSizing: 'border-box' }} />
+              <p style={{ fontSize: 12, color: 'rgba(255,255,255,0.4)', marginBottom: 16, textAlign: 'center' }}>Balance: {formatNaira(user?.balance || 0)} • Min: {formatNaira(settings.card_funding_min || 500)}</p>
+              {fundError && <p style={{ color: '#EF4444', fontSize: 13, marginBottom: 12, textAlign: 'center' }}>{fundError}</p>}
+              <button onClick={fundCard} disabled={funding || !fundAmount} style={{ width: '100%', padding: 14, borderRadius: 12, background: (funding || !fundAmount) ? 'rgba(255,255,255,0.05)' : 'linear-gradient(135deg, #10B981, #06B6D4)', border: 'none', color: '#fff', fontSize: 14, fontWeight: 600, cursor: (funding || !fundAmount) ? 'not-allowed' : 'pointer' }}>{funding ? 'Processing...' : 'Fund Card'}</button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* DETAILS MODAL */}
+      {showDetailsModal && card && (
+        <div onClick={() => setShowDetailsModal(false)} style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.9)', backdropFilter: 'blur(10px)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1000, padding: 20 }}>
+          <div onClick={e => e.stopPropagation()} style={{ width: '100%', maxWidth: 320, background: '#12121a', borderRadius: 20, padding: 24, border: '1px solid rgba(255,255,255,0.08)', textAlign: 'center' }}>
+            <p style={{ fontSize: 11, color: 'rgba(255,255,255,0.5)', marginBottom: 16 }}>Card Details</p>
+            <div style={{ background: 'rgba(255,255,255,0.03)', borderRadius: 12, padding: 16, marginBottom: 12 }}>
+              <p style={{ fontSize: 10, color: 'rgba(255,255,255,0.4)', marginBottom: 6 }}>Card Number</p>
+              <p style={{ fontSize: 16, fontFamily: 'monospace', color: '#fff', letterSpacing: 2 }}>5399 •••• •••• {card.last_four}</p>
+            </div>
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+              <div style={{ background: 'rgba(255,255,255,0.03)', borderRadius: 10, padding: 12 }}><p style={{ fontSize: 10, color: 'rgba(255,255,255,0.4)', marginBottom: 4 }}>Expiry</p><p style={{ fontSize: 14, fontWeight: 600, color: '#fff' }}>{expDate}</p></div>
+              <div style={{ background: 'rgba(255,255,255,0.03)', borderRadius: 10, padding: 12 }}><p style={{ fontSize: 10, color: 'rgba(255,255,255,0.4)', marginBottom: 4 }}>CVV</p><p style={{ fontSize: 14, fontWeight: 600, color: '#fff' }}>•••</p></div>
+            </div>
+            <p style={{ fontSize: 10, color: 'rgba(255,255,255,0.3)', marginTop: 16 }}>Full details available when Sudo API is live</p>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};
 
 const dashboardStyles = `
   .balance-card {
@@ -957,6 +1172,9 @@ export default function Dashboard() {
             </div>
           </div>
         </div>
+
+        {/* Dollar Card */}
+        <DollarCard user={user} refreshUser={refreshUser} formatNaira={formatNaira} />
 
         {/* Services by Category */}
         <div style={{ padding: '0 20px' }}>

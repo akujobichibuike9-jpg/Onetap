@@ -64,9 +64,12 @@ export default function SubAdmin() {
       if (data.success) {
         setAdminKey(data.key);
         setLoggedIn(true);
-        localStorage.setItem('subadmin_key', data.key);
+        // No localStorage - always require password on refresh
       } else {
         setLoginErr(data.error || 'Invalid password');
+        if (data.remainingAttempts !== undefined) {
+          setLoginErr(`Invalid password. ${data.remainingAttempts} attempts remaining.`);
+        }
       }
     } catch (e) {
       setLoginErr('Login failed');
@@ -74,18 +77,10 @@ export default function SubAdmin() {
     setLoginLoading(false);
   };
 
-  // Check saved login
-  useEffect(() => {
-    const saved = localStorage.getItem('subadmin_key');
-    if (saved) {
-      setAdminKey(saved);
-      setLoggedIn(true);
-    }
-  }, []);
+  // No auto-login from localStorage - always require password on refresh
 
   // Logout
   const logout = () => {
-    localStorage.removeItem('subadmin_key');
     setLoggedIn(false);
     setAdminKey('');
     setPwdInput('');
