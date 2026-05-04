@@ -34,15 +34,14 @@ const FRONTEND_URL = process.env.FRONTEND_URL || 'http://localhost:5173';
 // Strict rate limit for auth endpoints (login, register, forgot password)
 const authLimiter = rateLimit({
   windowMs: 15 * 60 * 1000, // 15 minutes
-  max: 5, // 5 attempts per 15 minutes
+  max: 3, // HARDENED: 3 attempts (was 5)
   message: { error: 'Too many attempts. Please try again in 15 minutes.' },
   standardHeaders: true,
   legacyHeaders: false,
-  skipSuccessfulRequests: false,
+  skipSuccessfulRequests: true, // Don't count successful logins
   keyGenerator: (req) => {
-    // Use IP + email/phone for more precise limiting
     const identifier = req.body?.email || req.body?.phone || '';
-    return `${req.ip}-${identifier}`;
+    return `auth-${req.ip}-${identifier.toLowerCase()}`;
   }
 });
 
@@ -87,13 +86,13 @@ const otpLimiter = rateLimit({
 });
 
 // ===========================================
-// ADMIN SECURITY - Strict Rate Limiting & Lockout
+// ADMIN SECURITY - Hardened Rate Limiting & Lockout
 // ===========================================
 const adminFailedAttempts = new Map(); // IP -> { count, firstAttempt, lockedUntil }
 
-const ADMIN_MAX_ATTEMPTS = 5;
+const ADMIN_MAX_ATTEMPTS = 3; // HARDENED: 3 attempts (was 5)
 const ADMIN_WINDOW_MS = 15 * 60 * 1000; // 15 minutes
-const ADMIN_LOCKOUT_MS = 60 * 60 * 1000; // 1 hour lockout after max failures
+const ADMIN_LOCKOUT_MS = 2 * 60 * 60 * 1000; // HARDENED: 2 hour lockout (was 1 hour)
 
 const adminRateLimiter = (req, res, next) => {
   const ip = req.ip || req.connection.remoteAddress || 'unknown';
@@ -104,6 +103,7 @@ const adminRateLimiter = (req, res, next) => {
   // Check if IP is locked out
   if (record?.lockedUntil && now < record.lockedUntil) {
     const remainingMins = Math.ceil((record.lockedUntil - now) / 60000);
+    console.log(`[ADMIN SECURITY] 🔒 Locked IP ${ip} attempted access. ${remainingMins} mins remaining.`);
     return res.status(429).json({ 
       error: `Too many failed attempts. Try again in ${remainingMins} minutes.`,
       lockedOut: true,
@@ -111,25 +111,24 @@ const adminRateLimiter = (req, res, next) => {
     });
   }
   
-  // Reset if window has passed
-  if (record && now - record.firstAttempt > ADMIN_WINDOW_MS) {
+  // Reset if window has passed (and not locked)
+  if (record && !record.lockedUntil && now - record.firstAttempt > ADMIN_WINDOW_MS) {
     adminFailedAttempts.delete(ip);
     record = null;
   }
   
-  // Check if approaching limit
+  // Check if at limit
   if (record && record.count >= ADMIN_MAX_ATTEMPTS) {
-    // Lock out for 1 hour
     record.lockedUntil = now + ADMIN_LOCKOUT_MS;
     adminFailedAttempts.set(ip, record);
+    console.log(`[ADMIN SECURITY] 🚫 IP ${ip} LOCKED for 2 hours after ${record.count} failed attempts`);
     return res.status(429).json({ 
-      error: 'Account locked due to too many failed attempts. Try again in 1 hour.',
+      error: 'Too many failed attempts. IP locked for 2 hours.',
       lockedOut: true,
-      retryAfter: 60
+      retryAfter: 120
     });
   }
   
-  // Store reference for tracking in adminAuth
   req.adminRateRecord = { ip, record };
   next();
 };
@@ -411,38 +410,6 @@ async function initDB() {
         sender VARCHAR(10) DEFAULT 'user',
         message TEXT NOT NULL,
         is_read BOOLEAN DEFAULT FALSE,
-        created_at TIMESTAMP DEFAULT NOW()
-      )
-    `);
-    
-    // Virtual Dollar Cards Table
-    await c.query(`
-      CREATE TABLE IF NOT EXISTS virtual_cards (
-        id SERIAL PRIMARY KEY,
-        user_id INTEGER REFERENCES users(id) UNIQUE,
-        card_id VARCHAR(100),
-        last_four VARCHAR(4),
-        balance_usd DECIMAL(12,2) DEFAULT 0,
-        card_design VARCHAR(50) DEFAULT 'okuEgo',
-        is_frozen BOOLEAN DEFAULT FALSE,
-        is_active BOOLEAN DEFAULT TRUE,
-        created_at TIMESTAMP DEFAULT NOW(),
-        updated_at TIMESTAMP DEFAULT NOW()
-      )
-    `);
-    
-    // Card Transactions Table
-    await c.query(`
-      CREATE TABLE IF NOT EXISTS card_transactions (
-        id SERIAL PRIMARY KEY,
-        card_id INTEGER REFERENCES virtual_cards(id),
-        type VARCHAR(20),
-        amount_usd DECIMAL(12,2),
-        amount_ngn DECIMAL(12,2),
-        exchange_rate DECIMAL(10,2),
-        description TEXT,
-        status VARCHAR(20) DEFAULT 'completed',
-        reference VARCHAR(100),
         created_at TIMESTAMP DEFAULT NOW()
       )
     `);
@@ -757,10 +724,6 @@ const getSystemStatus = async () => {
       giftcards_enabled: true,
       international_enabled: true,
       betting_enabled: true,
-      dollar_cards_enabled: true,
-      card_creation_fee: 0,
-      card_requires_kyc: true,
-      card_funding_fee_percent: 2,
       welcome_bonus_enabled: false,
       welcome_bonus_amount: 0,
       funding_bonus_enabled: false,
@@ -769,11 +732,18 @@ const getSystemStatus = async () => {
       first_deposit_minimum: 300,
       first_deposit_bonus_amount: 100,
       ip_restriction_enabled: true,
-      fingerprint_restriction_enabled: true
+      fingerprint_restriction_enabled: true,
+      // Dollar Card Settings
+      dollarcard_enabled: true,
+      card_requires_kyc: true,
+      card_funding_min: 500,
+      card_funding_max: 500000,
+      card_creation_fee: 0,
+      card_funding_fee_percent: 0
     };
     return { ...defaults, ...(r.rows[0]?.value || {}) };
   } catch (e) {
-    return { maintenance_mode: false, payment_enabled: true, education_enabled: true, giftcards_enabled: true, betting_enabled: true, dollar_cards_enabled: true, card_creation_fee: 0, card_requires_kyc: true, card_funding_fee_percent: 2, welcome_bonus_enabled: false, welcome_bonus_amount: 0, funding_bonus_enabled: false, funding_bonus_percent: 0, first_deposit_bonus_enabled: false, first_deposit_minimum: 300, first_deposit_bonus_amount: 100, ip_restriction_enabled: true, fingerprint_restriction_enabled: true };
+    return { maintenance_mode: false, payment_enabled: true, education_enabled: true, giftcards_enabled: true, betting_enabled: true, welcome_bonus_enabled: false, welcome_bonus_amount: 0, funding_bonus_enabled: false, funding_bonus_percent: 0, first_deposit_bonus_enabled: false, first_deposit_minimum: 300, first_deposit_bonus_amount: 100, ip_restriction_enabled: true, fingerprint_restriction_enabled: true, dollarcard_enabled: true, card_requires_kyc: true, card_funding_min: 500, card_funding_max: 500000, card_creation_fee: 0, card_funding_fee_percent: 0 };
   }
 };
 
@@ -1371,19 +1341,46 @@ const auth = async (req, res, next) => {
 
 const adminAuth = (req, res, next) => {
   const ip = req.ip || req.connection.remoteAddress || 'unknown';
+  const now = Date.now();
+  
+  // 1. CHECK IF IP IS LOCKED OUT FIRST
+  const record = adminFailedAttempts.get(ip);
+  
+  if (record?.lockedUntil && now < record.lockedUntil) {
+    const remainingMins = Math.ceil((record.lockedUntil - now) / 60000);
+    console.log(`[ADMIN SECURITY] 🔒 Locked IP ${ip} tried to access admin. ${remainingMins} mins remaining.`);
+    return res.status(429).json({ 
+      error: `IP locked due to too many failed attempts. Try again in ${remainingMins} minutes.`,
+      lockedOut: true,
+      retryAfter: remainingMins
+    });
+  }
+  
+  // 2. Reset if window has passed (and not locked)
+  if (record && !record.lockedUntil && now - record.firstAttempt > ADMIN_WINDOW_MS) {
+    adminFailedAttempts.delete(ip);
+  }
+  
+  // 3. Check credentials
   const key = req.headers['x-admin-key'];
   
   if (!key || (key !== ADMIN_PASSWORD && key !== SUB_ADMIN_PASSWORD)) {
     // Track failed attempt
     const remaining = trackAdminFailure(ip);
     
-    // Log the attempt
-    console.log(`[ADMIN SECURITY] Failed login attempt from IP: ${ip}. Remaining attempts: ${remaining}`);
+    console.log(`[ADMIN SECURITY] ❌ Failed attempt from IP: ${ip}. Remaining: ${remaining}`);
     
+    // Lock out if no attempts remaining
     if (remaining <= 0) {
+      const updatedRecord = adminFailedAttempts.get(ip);
+      updatedRecord.lockedUntil = Date.now() + ADMIN_LOCKOUT_MS;
+      adminFailedAttempts.set(ip, updatedRecord);
+      console.log(`[ADMIN SECURITY] 🚫 IP ${ip} NOW LOCKED for 2 hours`);
+      
       return res.status(429).json({ 
-        error: 'Too many failed attempts. Locked out for 1 hour.',
-        lockedOut: true 
+        error: 'Too many failed attempts. IP locked for 2 hours.',
+        lockedOut: true,
+        retryAfter: 120
       });
     }
     
@@ -1393,8 +1390,9 @@ const adminAuth = (req, res, next) => {
     });
   }
   
-  // Successful auth - clear any failure records
+  // 4. Successful auth - clear any failure records
   clearAdminFailures(ip);
+  console.log(`[ADMIN SECURITY] ✅ Authorized admin access from IP: ${ip}`);
   req.isFullAdmin = key === ADMIN_PASSWORD;
   next();
 };
@@ -1402,13 +1400,49 @@ const adminAuth = (req, res, next) => {
 // Sub-admin can access limited endpoints (also allows full admin)
 const subAdminAuth = (req, res, next) => {
   const ip = req.ip || req.connection.remoteAddress || 'unknown';
+  const now = Date.now();
+  
+  // 1. CHECK IF IP IS LOCKED OUT
+  const record = adminFailedAttempts.get(ip);
+  
+  if (record?.lockedUntil && now < record.lockedUntil) {
+    const remainingMins = Math.ceil((record.lockedUntil - now) / 60000);
+    console.log(`[ADMIN SECURITY] 🔒 Locked IP ${ip} tried subadmin access. ${remainingMins} mins remaining.`);
+    return res.status(429).json({ 
+      error: `IP locked. Try again in ${remainingMins} minutes.`,
+      lockedOut: true,
+      retryAfter: remainingMins
+    });
+  }
+  
+  // 2. Reset if window passed
+  if (record && !record.lockedUntil && now - record.firstAttempt > ADMIN_WINDOW_MS) {
+    adminFailedAttempts.delete(ip);
+  }
+  
+  // 3. Check credentials
   const key = req.headers['x-admin-key'];
   
   if (!key || (key !== ADMIN_PASSWORD && key !== SUB_ADMIN_PASSWORD)) {
     const remaining = trackAdminFailure(ip);
+    console.log(`[ADMIN SECURITY] ❌ SubAdmin failed attempt from IP: ${ip}. Remaining: ${remaining}`);
+    
+    if (remaining <= 0) {
+      const updatedRecord = adminFailedAttempts.get(ip);
+      updatedRecord.lockedUntil = Date.now() + ADMIN_LOCKOUT_MS;
+      adminFailedAttempts.set(ip, updatedRecord);
+      console.log(`[ADMIN SECURITY] 🚫 IP ${ip} NOW LOCKED for 2 hours`);
+      
+      return res.status(429).json({ 
+        error: 'Too many failed attempts. IP locked for 2 hours.',
+        lockedOut: true
+      });
+    }
+    
     return res.status(401).json({ error: 'Unauthorized', remainingAttempts: remaining });
   }
   
+  // 4. Success
   clearAdminFailures(ip);
   req.isFullAdmin = key === ADMIN_PASSWORD;
   next();
@@ -4400,28 +4434,6 @@ app.get('/api/admin/reloadly/airtime-balance', adminAuth, async (req, res) => {
 // KYC - checkmyninbvn.com.ng - FIXED
 // ===========================================
 
-// Check if user has verified KYC
-app.get('/api/kyc/status', auth, async (req, res) => {
-  try {
-    const result = await pool.query(
-      "SELECT * FROM kyc_records WHERE user_id = $1 AND status = 'verified' ORDER BY created_at DESC LIMIT 1",
-      [req.user.id]
-    );
-    
-    if (result.rows.length > 0) {
-      res.json({ 
-        verified: true, 
-        verifiedAt: result.rows[0].created_at,
-        serviceType: result.rows[0].service_type
-      });
-    } else {
-      res.json({ verified: false });
-    }
-  } catch (e) {
-    res.status(500).json({ error: e.message });
-  }
-});
-
 app.get('/api/kyc/services', async (_, res) => {
   try {
     const pricing = await getPricing();
@@ -5580,308 +5592,6 @@ app.post('/api/admin/verify', adminRateLimiter, (req, res) => {
   });
 });
 
-// ===========================================
-// VIRTUAL DOLLAR CARD ENDPOINTS
-// ===========================================
-
-// Get card settings (public)
-app.get('/api/cards/settings', async (req, res) => {
-  try {
-    const settings = await getSystemStatus();
-    res.json({
-      enabled: settings.dollar_cards_enabled !== false,
-      creationFee: parseFloat(settings.card_creation_fee) || 0,
-      requiresKyc: settings.card_requires_kyc !== false,
-      fundingFeePercent: parseFloat(settings.card_funding_fee_percent) || 2
-    });
-  } catch (e) {
-    res.status(500).json({ error: e.message });
-  }
-});
-
-// Get user's card
-app.get('/api/cards', auth, async (req, res) => {
-  try {
-    const settings = await getSystemStatus();
-    if (settings.dollar_cards_enabled === false) {
-      return res.status(503).json({ error: 'Dollar cards are currently disabled' });
-    }
-    
-    const result = await pool.query(
-      'SELECT * FROM virtual_cards WHERE user_id = $1',
-      [req.user.id]
-    );
-    
-    if (result.rows.length === 0) {
-      return res.json({ card: null });
-    }
-    
-    res.json({ card: result.rows[0] });
-  } catch (e) {
-    res.status(500).json({ error: e.message });
-  }
-});
-
-// Get exchange rate
-app.get('/api/cards/fx-rate', auth, async (req, res) => {
-  try {
-    // You can integrate with a real FX API later
-    // For now, use a configurable rate
-    const rate = 1600; // NGN per USD
-    res.json({ rate, currency: 'NGN', timestamp: new Date().toISOString() });
-  } catch (e) {
-    res.status(500).json({ error: e.message });
-  }
-});
-
-// Create card
-app.post('/api/cards/create', auth, async (req, res) => {
-  try {
-    const settings = await getSystemStatus();
-    
-    // Check if feature is enabled
-    if (settings.dollar_cards_enabled === false) {
-      return res.status(503).json({ error: 'Dollar cards are currently disabled' });
-    }
-    
-    // Check KYC requirement
-    if (settings.card_requires_kyc !== false) {
-      const kycResult = await pool.query(
-        "SELECT * FROM kyc_records WHERE user_id = $1 AND status = 'verified' LIMIT 1",
-        [req.user.id]
-      );
-      if (kycResult.rows.length === 0) {
-        return res.status(403).json({ 
-          error: 'KYC verification required to create a dollar card',
-          requiresKyc: true
-        });
-      }
-    }
-    
-    // Check if user already has a card
-    const existingCard = await pool.query(
-      'SELECT * FROM virtual_cards WHERE user_id = $1',
-      [req.user.id]
-    );
-    if (existingCard.rows.length > 0) {
-      return res.status(400).json({ error: 'You already have a dollar card' });
-    }
-    
-    // Check creation fee
-    const creationFee = parseFloat(settings.card_creation_fee) || 0;
-    if (creationFee > 0) {
-      if (parseFloat(req.user.balance) < creationFee) {
-        return res.status(400).json({ 
-          error: `Insufficient balance. Card creation costs ₦${creationFee.toLocaleString()}` 
-        });
-      }
-      
-      // Deduct fee
-      await pool.query(
-        'UPDATE users SET balance = balance - $1 WHERE id = $2',
-        [creationFee, req.user.id]
-      );
-      
-      // Log transaction
-      await pool.query(
-        `INSERT INTO transactions (user_id, type, category, amount, status, reference, description, balance_before, balance_after)
-         VALUES ($1, 'debit', 'dollarcard', $2, 'success', $3, 'Dollar card creation fee', $4, $5)`,
-        [req.user.id, creationFee, `CARD-CREATE-${Date.now()}`, req.user.balance, parseFloat(req.user.balance) - creationFee]
-      );
-    }
-    
-    // Generate card details (stub mode - replace with Sudo API later)
-    const lastFour = Math.floor(1000 + Math.random() * 9000).toString();
-    const cardId = `stub_${Date.now()}_${req.user.id}`;
-    const { design } = req.body;
-    const validDesigns = ['obsidian', 'emerald', 'ruby', 'sapphire', 'gold', 'amethyst', 'rose', 'platinum'];
-  
-    const cardDesign = validDesigns.includes(design) ? design : 'okuEgo';
-    
-    // Create card record
-    const newCard = await pool.query(
-      `INSERT INTO virtual_cards (user_id, card_id, last_four, balance_usd, card_design)
-       VALUES ($1, $2, $3, 0, $4)
-       RETURNING *`,
-      [req.user.id, cardId, lastFour, cardDesign]
-    );
-    
-    // Log activity
-    await pool.query(
-      `INSERT INTO activity_logs (user_id, action, metadata) VALUES ($1, 'card_created', $2)`,
-      [req.user.id, JSON.stringify({ cardId, fee: creationFee })]
-    );
-    
-    res.json({ 
-      success: true, 
-      card: newCard.rows[0],
-      message: creationFee > 0 ? `Card created! ₦${creationFee} deducted.` : 'Card created successfully!'
-    });
-  } catch (e) {
-    console.error('Card creation error:', e);
-    res.status(500).json({ error: e.message });
-  }
-});
-
-// Fund card
-app.post('/api/cards/:id/fund', auth, async (req, res) => {
-  try {
-    const { amountNgn } = req.body;
-    const settings = await getSystemStatus();
-    
-    if (!amountNgn || amountNgn < 500) {
-      return res.status(400).json({ error: 'Minimum funding is ₦500' });
-    }
-    
-    // Get user's card
-    const cardResult = await pool.query(
-      'SELECT * FROM virtual_cards WHERE id = $1 AND user_id = $2',
-      [req.params.id, req.user.id]
-    );
-    
-    if (cardResult.rows.length === 0) {
-      return res.status(404).json({ error: 'Card not found' });
-    }
-    
-    const card = cardResult.rows[0];
-    
-    if (card.is_frozen) {
-      return res.status(400).json({ error: 'Card is frozen. Unfreeze to fund.' });
-    }
-    
-    // Calculate fee and USD amount
-    const feePercent = parseFloat(settings.card_funding_fee_percent) || 2;
-    const fee = amountNgn * (feePercent / 100);
-    const totalDebit = amountNgn + fee;
-    const exchangeRate = 1600; // TODO: Get from FX API
-    const amountUsd = (amountNgn / exchangeRate).toFixed(2);
-    
-    // Check balance
-    const userResult = await pool.query('SELECT balance FROM users WHERE id = $1', [req.user.id]);
-    const userBalance = parseFloat(userResult.rows[0].balance);
-    
-    if (userBalance < totalDebit) {
-      return res.status(400).json({ 
-        error: `Insufficient balance. Need ₦${totalDebit.toLocaleString()} (includes ${feePercent}% fee)` 
-      });
-    }
-    
-    // Deduct from user balance
-    await pool.query(
-      'UPDATE users SET balance = balance - $1 WHERE id = $2',
-      [totalDebit, req.user.id]
-    );
-    
-    // Add to card balance
-    await pool.query(
-      'UPDATE virtual_cards SET balance_usd = balance_usd + $1, updated_at = NOW() WHERE id = $2',
-      [amountUsd, card.id]
-    );
-    
-    // Log transaction
-    const reference = `CARD-FUND-${Date.now()}`;
-    await pool.query(
-      `INSERT INTO transactions (user_id, type, category, amount, profit, status, reference, description, balance_before, balance_after)
-       VALUES ($1, 'debit', 'dollarcard', $2, $3, 'success', $4, $5, $6, $7)`,
-      [req.user.id, totalDebit, fee, reference, `Funded dollar card with $${amountUsd}`, userBalance, userBalance - totalDebit]
-    );
-    
-    // Log card transaction
-    await pool.query(
-      `INSERT INTO card_transactions (card_id, type, amount_usd, amount_ngn, exchange_rate, description, reference)
-       VALUES ($1, 'credit', $2, $3, $4, 'Card funding', $5)`,
-      [card.id, amountUsd, amountNgn, exchangeRate, reference]
-    );
-    
-    // Get updated card
-    const updatedCard = await pool.query('SELECT * FROM virtual_cards WHERE id = $1', [card.id]);
-    
-    res.json({ 
-      success: true, 
-      card: updatedCard.rows[0],
-      funded: amountUsd,
-      fee: fee,
-      newBalance: updatedCard.rows[0].balance_usd
-    });
-  } catch (e) {
-    console.error('Card funding error:', e);
-    res.status(500).json({ error: e.message });
-  }
-});
-
-// Freeze/Unfreeze card
-app.post('/api/cards/:id/freeze', auth, async (req, res) => {
-  try {
-    const { freeze } = req.body;
-    
-    const result = await pool.query(
-      'UPDATE virtual_cards SET is_frozen = $1, updated_at = NOW() WHERE id = $2 AND user_id = $3 RETURNING *',
-      [freeze, req.params.id, req.user.id]
-    );
-    
-    if (result.rows.length === 0) {
-      return res.status(404).json({ error: 'Card not found' });
-    }
-    
-    await pool.query(
-      `INSERT INTO activity_logs (user_id, action, metadata) VALUES ($1, $2, $3)`,
-      [req.user.id, freeze ? 'card_frozen' : 'card_unfrozen', JSON.stringify({ cardId: req.params.id })]
-    );
-    
-    res.json({ success: true, card: result.rows[0] });
-  } catch (e) {
-    res.status(500).json({ error: e.message });
-  }
-});
-
-// Update card design
-app.post('/api/cards/:id/design', auth, async (req, res) => {
-  try {
-    const { design } = req.body;
-    const validDesigns = ['obsidian', 'emerald', 'ruby', 'sapphire', 'gold', 'amethyst', 'rose', 'platinum'];
-    
-    if (!validDesigns.includes(design)) {
-      return res.status(400).json({ error: 'Invalid card design' });
-    }
-    
-    const result = await pool.query(
-      'UPDATE virtual_cards SET card_design = $1, updated_at = NOW() WHERE id = $2 AND user_id = $3 RETURNING *',
-      [design, req.params.id, req.user.id]
-    );
-    
-    if (result.rows.length === 0) {
-      return res.status(404).json({ error: 'Card not found' });
-    }
-    
-    res.json({ success: true, card: result.rows[0] });
-  } catch (e) {
-    res.status(500).json({ error: e.message });
-  }
-});
-
-// Get card transactions
-app.get('/api/cards/:id/transactions', auth, async (req, res) => {
-  try {
-    const cardResult = await pool.query(
-      'SELECT * FROM virtual_cards WHERE id = $1 AND user_id = $2',
-      [req.params.id, req.user.id]
-    );
-    
-    if (cardResult.rows.length === 0) {
-      return res.status(404).json({ error: 'Card not found' });
-    }
-    
-    const transactions = await pool.query(
-      'SELECT * FROM card_transactions WHERE card_id = $1 ORDER BY created_at DESC LIMIT 50',
-      [req.params.id]
-    );
-    
-    res.json({ transactions: transactions.rows });
-  } catch (e) {
-    res.status(500).json({ error: e.message });
-  }
-});
-
 // Admin cards management endpoints
 app.get('/api/admin/cards', adminAuth, async (req, res) => {
   try {
@@ -6664,19 +6374,15 @@ app.delete('/api/admin/support/conversation/:userId', adminAuth, async (req, res
 // ===========================================
 
 // Sub-admin: Login verification
-app.post('/api/subadmin/login', adminRateLimiter, (req, res) => {
+app.post('/api/subadmin/login', (req, res) => {
   const { password } = req.body;
-  const ip = req.ip || req.connection.remoteAddress || 'unknown';
-  
   if (password === SUB_ADMIN_PASSWORD) {
-    clearAdminFailures(ip);
     res.json({ success: true, key: SUB_ADMIN_PASSWORD });
   } else if (password === ADMIN_PASSWORD) {
-    clearAdminFailures(ip);
+    // If full admin logs into sub-admin panel, redirect them
     res.json({ success: true, key: SUB_ADMIN_PASSWORD, isFullAdmin: true });
   } else {
-    const remaining = trackAdminFailure(ip);
-    res.status(401).json({ error: 'Invalid password', remainingAttempts: remaining });
+    res.status(401).json({ error: 'Invalid password' });
   }
 });
 
@@ -6839,179 +6545,6 @@ app.get('/api/subadmin/support/unread', subAdminAuth, async (req, res) => {
     res.status(500).json({ error: 'Failed to get unread count' });
   }
 });
-
-// ===========================================
-// PENDING ACTIONS - APPROVAL SYSTEM
-// ===========================================
-
-// SubAdmin: Request an action (credit/debit)
-app.post('/api/subadmin/request-action', subAdminAuth, async (req, res) => {
-  try {
-    const { action_type, target_user_id, amount, reason } = req.body;
-    
-    if (!['credit', 'debit', 'suspend', 'activate', 'delete'].includes(action_type)) {
-      return res.status(400).json({ error: 'Invalid action type' });
-    }
-    if (!target_user_id || ((['credit', 'debit'].includes(action_type)) && (!amount || amount <= 0))) {
-      return res.status(400).json({ error: 'Invalid user or amount' });
-    }
-    if (!reason || reason.trim().length < 3) {
-      return res.status(400).json({ error: 'Please provide a reason' });
-    }
-
-    const result = await pool.query(
-      `INSERT INTO pending_actions (action_type, target_user_id, amount, reason, requested_by, status)
-       VALUES ($1, $2, $3, $4, 'subadmin', 'pending') RETURNING *`,
-      [action_type, target_user_id, amount || 0, reason.trim()]
-    );
-
-    res.json({ success: true, request: result.rows[0] });
-  } catch (e) {
-    console.error('Request action error:', e);
-    res.status(500).json({ error: 'Failed to submit request' });
-  }
-});
-
-// SubAdmin: Get my requests
-app.get('/api/subadmin/my-requests', subAdminAuth, async (req, res) => {
-  try {
-    const result = await pool.query(
-      `SELECT pa.*, u.first_name, u.last_name, u.email as user_email
-       FROM pending_actions pa
-       LEFT JOIN users u ON pa.target_user_id = u.id
-       WHERE pa.requested_by = 'subadmin'
-       ORDER BY pa.created_at DESC
-       LIMIT 100`
-    );
-
-    const requests = result.rows.map(r => ({
-      ...r,
-      user_name: r.first_name ? `${r.first_name} ${r.last_name}` : `User #${r.target_user_id}`
-    }));
-
-    res.json({ requests });
-  } catch (e) {
-    console.error('Get requests error:', e);
-    res.status(500).json({ error: 'Failed to load requests' });
-  }
-});
-
-// Admin: Get all pending actions
-app.get('/api/admin/pending-actions', adminAuth, async (req, res) => {
-  try {
-    const result = await pool.query(
-      `SELECT pa.*, u.first_name, u.last_name, u.email as user_email, u.balance as user_balance
-       FROM pending_actions pa
-       LEFT JOIN users u ON pa.target_user_id = u.id
-       ORDER BY pa.created_at DESC
-       LIMIT 200`
-    );
-
-    const requests = result.rows.map(r => ({
-      ...r,
-      user_name: r.first_name ? `${r.first_name} ${r.last_name}` : `User #${r.target_user_id}`
-    }));
-
-    res.json({ requests });
-  } catch (e) {
-    console.error('Get pending actions error:', e);
-    res.status(500).json({ error: 'Failed to load pending actions' });
-  }
-});
-
-// Admin: Approve action
-app.post('/api/admin/approve-action/:id', adminAuth, async (req, res) => {
-  try {
-    const { id } = req.params;
-    
-    // Get the pending action
-    const actionResult = await pool.query(
-      'SELECT * FROM pending_actions WHERE id = $1 AND status = $2',
-      [id, 'pending']
-    );
-
-    if (actionResult.rows.length === 0) {
-      return res.status(404).json({ error: 'Action not found or already processed' });
-    }
-
-    const action = actionResult.rows[0];
-
-    // Get user's current balance
-    const userResult = await pool.query('SELECT id, balance, status FROM users WHERE id = $1', [action.target_user_id]);
-
-    if (userResult.rows.length === 0) {
-      return res.status(404).json({ error: 'User not found' });
-    }
-
-    const user = userResult.rows[0];
-
-    // Handle different action types
-    if (action.action_type === 'credit') {
-      const newBalance = parseFloat(user.balance || 0) + parseFloat(action.amount);
-      await pool.query('UPDATE users SET balance = $1 WHERE id = $2', [newBalance, action.target_user_id]);
-      
-      // Create transaction record
-      await pool.query(
-        `INSERT INTO transactions (user_id, type, amount, category, description, status, reference)
-         VALUES ($1, 'credit', $2, 'admin_adjustment', $3, 'success', $4)`,
-        [action.target_user_id, action.amount, `Admin credit: ${action.reason}`, `ADJ-${Date.now()}`]
-      );
-    } else if (action.action_type === 'debit') {
-      const newBalance = parseFloat(user.balance || 0) - parseFloat(action.amount);
-      if (newBalance < 0) {
-        return res.status(400).json({ error: 'Insufficient user balance for debit' });
-      }
-      await pool.query('UPDATE users SET balance = $1 WHERE id = $2', [newBalance, action.target_user_id]);
-      
-      await pool.query(
-        `INSERT INTO transactions (user_id, type, amount, category, description, status, reference)
-         VALUES ($1, 'debit', $2, 'admin_adjustment', $3, 'success', $4)`,
-        [action.target_user_id, action.amount, `Admin debit: ${action.reason}`, `ADJ-${Date.now()}`]
-      );
-    } else if (action.action_type === 'suspend') {
-      await pool.query('UPDATE users SET status = $1 WHERE id = $2', ['suspended', action.target_user_id]);
-    } else if (action.action_type === 'activate') {
-      await pool.query('UPDATE users SET status = $1 WHERE id = $2', ['active', action.target_user_id]);
-    } else if (action.action_type === 'delete') {
-      // Delete user's data in order (foreign key constraints)
-      await pool.query('DELETE FROM pending_actions WHERE target_user_id = $1', [action.target_user_id]);
-      await pool.query('DELETE FROM transactions WHERE user_id = $1', [action.target_user_id]);
-      await pool.query('DELETE FROM support_messages WHERE user_id = $1', [action.target_user_id]);
-      await pool.query('DELETE FROM activity_logs WHERE user_id = $1', [action.target_user_id]);
-      await pool.query('DELETE FROM virtual_cards WHERE user_id = $1', [action.target_user_id]);
-      await pool.query('DELETE FROM users WHERE id = $1', [action.target_user_id]);
-    }
-
-    // Mark action as approved
-    await pool.query(
-      `UPDATE pending_actions SET status = 'approved', reviewed_by = 'admin', reviewed_at = NOW() WHERE id = $1`,
-      [id]
-    );
-
-    res.json({ success: true, message: 'Action approved and executed' });
-  } catch (e) {
-    console.error('Approve action error:', e);
-    res.status(500).json({ error: 'Failed to approve action' });
-  }
-});
-
-// Admin: Reject action
-app.post('/api/admin/reject-action/:id', adminAuth, async (req, res) => {
-  try {
-    const { id } = req.params;
-
-    await pool.query(
-      `UPDATE pending_actions SET status = 'rejected', reviewed_by = 'admin', reviewed_at = NOW() WHERE id = $1 AND status = 'pending'`,
-      [id]
-    );
-
-    res.json({ success: true, message: 'Action rejected' });
-  } catch (e) {
-    console.error('Reject action error:', e);
-    res.status(500).json({ error: 'Failed to reject action' });
-  }
-});
-
 
 // ===========================================
 // START
