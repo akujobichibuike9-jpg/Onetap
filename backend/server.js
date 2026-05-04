@@ -1361,14 +1361,14 @@ const adminAuth = (req, res, next) => {
     adminFailedAttempts.delete(ip);
   }
   
-  // 3. Check credentials
+  // 3. Check credentials - ONLY ADMIN PASSWORD (not sub-admin)
   const key = req.headers['x-admin-key'];
   
-  if (!key || (key !== ADMIN_PASSWORD && key !== SUB_ADMIN_PASSWORD)) {
+  if (!key || key !== ADMIN_PASSWORD) {
     // Track failed attempt
     const remaining = trackAdminFailure(ip);
     
-    console.log(`[ADMIN SECURITY] ❌ Failed attempt from IP: ${ip}. Remaining: ${remaining}`);
+    console.log(`[ADMIN SECURITY] ❌ Failed admin attempt from IP: ${ip}. Remaining: ${remaining}`);
     
     // Lock out if no attempts remaining
     if (remaining <= 0) {
@@ -1392,8 +1392,8 @@ const adminAuth = (req, res, next) => {
   
   // 4. Successful auth - clear any failure records
   clearAdminFailures(ip);
-  console.log(`[ADMIN SECURITY] ✅ Authorized admin access from IP: ${ip}`);
-  req.isFullAdmin = key === ADMIN_PASSWORD;
+  console.log(`[ADMIN SECURITY] ✅ Authorized FULL ADMIN access from IP: ${ip}`);
+  req.isFullAdmin = true;
   next();
 };
 
@@ -1420,7 +1420,7 @@ const subAdminAuth = (req, res, next) => {
     adminFailedAttempts.delete(ip);
   }
   
-  // 3. Check credentials
+  // 3. Check credentials - accepts BOTH admin and sub-admin passwords
   const key = req.headers['x-admin-key'];
   
   if (!key || (key !== ADMIN_PASSWORD && key !== SUB_ADMIN_PASSWORD)) {
@@ -1442,9 +1442,10 @@ const subAdminAuth = (req, res, next) => {
     return res.status(401).json({ error: 'Unauthorized', remainingAttempts: remaining });
   }
   
-  // 4. Success
+  // 4. Success - determine role
   clearAdminFailures(ip);
   req.isFullAdmin = key === ADMIN_PASSWORD;
+  console.log(`[ADMIN SECURITY] ✅ Authorized ${req.isFullAdmin ? 'FULL ADMIN' : 'SUB-ADMIN'} access from IP: ${ip}`);
   next();
 };
 
