@@ -414,6 +414,21 @@ async function initDB() {
       )
     `);
     
+    // Virtual Cards Table (Dollar Cards)
+    await c.query(`
+      CREATE TABLE IF NOT EXISTS virtual_cards (
+        id SERIAL PRIMARY KEY,
+        user_id INTEGER REFERENCES users(id) UNIQUE,
+        card_id VARCHAR(100) UNIQUE,
+        last_four VARCHAR(4),
+        balance_usd DECIMAL(12,2) DEFAULT 0,
+        card_design VARCHAR(50) DEFAULT 'obsidian',
+        is_frozen BOOLEAN DEFAULT FALSE,
+        created_at TIMESTAMP DEFAULT NOW(),
+        updated_at TIMESTAMP DEFAULT NOW()
+      )
+    `);
+    
     console.log('✅ Database: Ready');
   } catch (e) {
     console.error('❌ DB Error:', e.message);
@@ -739,11 +754,12 @@ const getSystemStatus = async () => {
       card_funding_min: 500,
       card_funding_max: 500000,
       card_creation_fee: 0,
-      card_funding_fee_percent: 0
+      card_funding_fee_percent: 0,
+      exchange_rate_ngn_usd: 1600
     };
     return { ...defaults, ...(r.rows[0]?.value || {}) };
   } catch (e) {
-    return { maintenance_mode: false, payment_enabled: true, education_enabled: true, giftcards_enabled: true, betting_enabled: true, welcome_bonus_enabled: false, welcome_bonus_amount: 0, funding_bonus_enabled: false, funding_bonus_percent: 0, first_deposit_bonus_enabled: false, first_deposit_minimum: 300, first_deposit_bonus_amount: 100, ip_restriction_enabled: true, fingerprint_restriction_enabled: true, dollarcard_enabled: true, card_requires_kyc: true, card_funding_min: 500, card_funding_max: 500000, card_creation_fee: 0, card_funding_fee_percent: 0 };
+    return { maintenance_mode: false, payment_enabled: true, education_enabled: true, giftcards_enabled: true, betting_enabled: true, welcome_bonus_enabled: false, welcome_bonus_amount: 0, funding_bonus_enabled: false, funding_bonus_percent: 0, first_deposit_bonus_enabled: false, first_deposit_minimum: 300, first_deposit_bonus_amount: 100, ip_restriction_enabled: true, fingerprint_restriction_enabled: true, dollarcard_enabled: true, card_requires_kyc: true, card_funding_min: 500, card_funding_max: 500000, card_creation_fee: 0, card_funding_fee_percent: 0, exchange_rate_ngn_usd: 1600 };
   }
 };
 
@@ -5591,6 +5607,291 @@ app.post('/api/admin/verify', adminRateLimiter, (req, res) => {
     isFullAdmin: key === ADMIN_PASSWORD,
     message: 'Authentication successful'
   });
+});
+
+// ===========================================
+// USER DOLLAR CARD ENDPOINTS
+// ===========================================
+
+// Valid card designs - must match frontend
+const validCardDesigns = ['obsidian', 'emerald', 'ruby', 'sapphire', 'gold', 'amethyst', 'rose', 'platinum'];
+
+// Get user's card
+app.get('/api/cards', auth, async (req, res) => {
+  try {
+    const result = await pool.query(
+      'SELECT * FROM virtual_cards WHERE user_id = $1',
+      [req.user.id]
+    );
+    res.json({ card: result.rows[0] || null });
+  } catch (e) {
+    console.error('Get card error:', e);
+    res.status(500).json({ error: e.message });
+  }
+});
+
+// Get card settings
+app.get('/api/cards/settings', auth, async (req, res) => {
+  try {
+    const settings = await getSystemStatus();
+    res.json({
+      card_creation_fee: parseFloat(settings.card_creation_fee) || 0,
+      card_requires_kyc: settings.card_requires_kyc !== false,
+      card_funding_fee_percent: parseFloat(settings.card_funding_fee_percent) || 0,
+      card_funding_min: parseFloat(settings.card_funding_min) || 500,
+      card_funding_max: parseFloat(settings.card_funding_max) || 500000,
+      dollarcard_enabled: settings.dollarcard_enabled !== false
+    });
+  } catch (e) {
+    console.error('Get card settings error:', e);
+    res.status(500).json({ error: e.message });
+  }
+});
+
+// Create dollar card
+app.post('/api/cards/create', auth, async (req, res) => {
+  try {
+    const settings = await getSystemStatus();
+    
+    // Check if feature is enabled
+    if (settings.dollarcard_enabled === false) {
+      return res.status(503).json({ error: 'Dollar cards are currently disabled' });
+    }
+    
+    // Check KYC requirement
+    if (settings.card_requires_kyc !== false) {
+      const kycResult = await pool.query(
+        "SELECT * FROM kyc_records WHERE user_id = $1 AND status = 'verified' LIMIT 1",
+        [req.user.id]
+      );
+      if (kycResult.rows.length === 0) {
+        return res.status(403).json({ 
+          error: 'KYC verification required to create a dollar card',
+          requiresKyc: true
+        });
+      }
+    }
+    
+    // Check if user already has a card
+    const existingCard = await pool.query(
+      'SELECT * FROM virtual_cards WHERE user_id = $1',
+      [req.user.id]
+    );
+    if (existingCard.rows.length > 0) {
+      return res.status(400).json({ error: 'You already have a dollar card' });
+    }
+    
+    // Check creation fee
+    const creationFee = parseFloat(settings.card_creation_fee) || 0;
+    if (creationFee > 0) {
+      if (parseFloat(req.user.balance) < creationFee) {
+        return res.status(400).json({ 
+          error: `Insufficient balance. Card creation costs ₦${creationFee.toLocaleString()}` 
+        });
+      }
+      
+      // Deduct fee
+      await pool.query(
+        'UPDATE users SET balance = balance - $1 WHERE id = $2',
+        [creationFee, req.user.id]
+      );
+      
+      // Log transaction
+      await pool.query(
+        `INSERT INTO transactions (user_id, type, category, amount, status, reference, description, balance_before, balance_after)
+         VALUES ($1, 'debit', 'dollarcard', $2, 'success', $3, 'Dollar card creation fee', $4, $5)`,
+        [req.user.id, creationFee, `CARD-CREATE-${Date.now()}`, req.user.balance, parseFloat(req.user.balance) - creationFee]
+      );
+    }
+    
+    // Validate and get design
+    const { design } = req.body;
+    const cardDesign = validCardDesigns.includes(design) ? design : 'obsidian';
+    
+    // Generate card details (stub mode - replace with Sudo API later)
+    const lastFour = Math.floor(1000 + Math.random() * 9000).toString();
+    const cardId = `stub_${Date.now()}_${req.user.id}`;
+    
+    // Create card record
+    const newCard = await pool.query(
+      `INSERT INTO virtual_cards (user_id, card_id, last_four, balance_usd, card_design)
+       VALUES ($1, $2, $3, 0, $4)
+       RETURNING *`,
+      [req.user.id, cardId, lastFour, cardDesign]
+    );
+    
+    console.log(`[CARD] Created card for user ${req.user.id}, design: ${cardDesign}`);
+    
+    res.json({ 
+      success: true, 
+      card: newCard.rows[0],
+      message: creationFee > 0 ? `Card created! ₦${creationFee} deducted.` : 'Card created successfully!'
+    });
+  } catch (e) {
+    console.error('Card creation error:', e);
+    res.status(500).json({ error: e.message });
+  }
+});
+
+// Fund dollar card
+app.post('/api/cards/:id/fund', auth, async (req, res) => {
+  try {
+    const { amount_ngn } = req.body;
+    const amount = parseFloat(amount_ngn);
+    
+    if (!amount || amount <= 0) {
+      return res.status(400).json({ error: 'Invalid amount' });
+    }
+    
+    const settings = await getSystemStatus();
+    const minFund = parseFloat(settings.card_funding_min) || 500;
+    const maxFund = parseFloat(settings.card_funding_max) || 500000;
+    
+    if (amount < minFund) {
+      return res.status(400).json({ error: `Minimum funding is ₦${minFund.toLocaleString()}` });
+    }
+    if (amount > maxFund) {
+      return res.status(400).json({ error: `Maximum funding is ₦${maxFund.toLocaleString()}` });
+    }
+    
+    // Get card
+    const cardResult = await pool.query(
+      'SELECT * FROM virtual_cards WHERE id = $1 AND user_id = $2',
+      [req.params.id, req.user.id]
+    );
+    const card = cardResult.rows[0];
+    if (!card) {
+      return res.status(404).json({ error: 'Card not found' });
+    }
+    if (card.is_frozen) {
+      return res.status(400).json({ error: 'Card is frozen' });
+    }
+    
+    // Check balance
+    if (parseFloat(req.user.balance) < amount) {
+      return res.status(400).json({ error: 'Insufficient balance' });
+    }
+    
+    // Calculate fee and USD amount
+    const feePercent = parseFloat(settings.card_funding_fee_percent) || 0;
+    const fee = amount * (feePercent / 100);
+    const netAmount = amount - fee;
+    const exchangeRate = parseFloat(settings.exchange_rate_ngn_usd) || 1600;
+    const usdAmount = netAmount / exchangeRate;
+    
+    // Deduct from wallet
+    await pool.query(
+      'UPDATE users SET balance = balance - $1 WHERE id = $2',
+      [amount, req.user.id]
+    );
+    
+    // Add to card
+    await pool.query(
+      'UPDATE virtual_cards SET balance_usd = balance_usd + $1, updated_at = NOW() WHERE id = $2',
+      [usdAmount, card.id]
+    );
+    
+    // Log transaction
+    await pool.query(
+      `INSERT INTO transactions (user_id, type, category, amount, status, reference, description, balance_before, balance_after, profit)
+       VALUES ($1, 'debit', 'dollarcard', $2, 'success', $3, $4, $5, $6, $7)`,
+      [
+        req.user.id, 
+        amount, 
+        `CARD-FUND-${Date.now()}`, 
+        `Dollar card funding - $${usdAmount.toFixed(2)}`,
+        req.user.balance, 
+        parseFloat(req.user.balance) - amount,
+        fee
+      ]
+    );
+    
+    // Get updated card
+    const updatedCard = await pool.query('SELECT * FROM virtual_cards WHERE id = $1', [card.id]);
+    
+    console.log(`[CARD] User ${req.user.id} funded card with ₦${amount} -> $${usdAmount.toFixed(2)}`);
+    
+    res.json({ 
+      success: true, 
+      card: updatedCard.rows[0],
+      funded_usd: usdAmount,
+      fee: fee
+    });
+  } catch (e) {
+    console.error('Card funding error:', e);
+    res.status(500).json({ error: e.message });
+  }
+});
+
+// Freeze/unfreeze card
+app.post('/api/cards/:id/freeze', auth, async (req, res) => {
+  try {
+    const { freeze } = req.body;
+    const result = await pool.query(
+      'UPDATE virtual_cards SET is_frozen = $1, updated_at = NOW() WHERE id = $2 AND user_id = $3 RETURNING *',
+      [freeze, req.params.id, req.user.id]
+    );
+    if (result.rows.length === 0) {
+      return res.status(404).json({ error: 'Card not found' });
+    }
+    res.json({ success: true, card: result.rows[0] });
+  } catch (e) {
+    console.error('Card freeze error:', e);
+    res.status(500).json({ error: e.message });
+  }
+});
+
+// Change card design
+app.post('/api/cards/:id/design', auth, async (req, res) => {
+  try {
+    const { design } = req.body;
+    
+    if (!validCardDesigns.includes(design)) {
+      return res.status(400).json({ error: 'Invalid card design' });
+    }
+    
+    const result = await pool.query(
+      'UPDATE virtual_cards SET card_design = $1, updated_at = NOW() WHERE id = $2 AND user_id = $3 RETURNING *',
+      [design, req.params.id, req.user.id]
+    );
+    if (result.rows.length === 0) {
+      return res.status(404).json({ error: 'Card not found' });
+    }
+    res.json({ success: true, card: result.rows[0] });
+  } catch (e) {
+    console.error('Card design change error:', e);
+    res.status(500).json({ error: e.message });
+  }
+});
+
+// Get card details (full card number - for viewing)
+app.get('/api/cards/:id/details', auth, async (req, res) => {
+  try {
+    const result = await pool.query(
+      'SELECT * FROM virtual_cards WHERE id = $1 AND user_id = $2',
+      [req.params.id, req.user.id]
+    );
+    if (result.rows.length === 0) {
+      return res.status(404).json({ error: 'Card not found' });
+    }
+    const card = result.rows[0];
+    
+    // Generate mock full card number (stub mode)
+    // In production, this would come from Sudo API
+    const fullNumber = `5399${Math.random().toString().slice(2, 10)}${card.last_four}`;
+    const expiry = '12/28';
+    const cvv = Math.floor(100 + Math.random() * 900).toString();
+    
+    res.json({
+      card_number: fullNumber,
+      expiry: expiry,
+      cvv: cvv,
+      cardholder: req.user.first_name + ' ' + req.user.last_name
+    });
+  } catch (e) {
+    console.error('Get card details error:', e);
+    res.status(500).json({ error: e.message });
+  }
 });
 
 // Admin cards management endpoints
