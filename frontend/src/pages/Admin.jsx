@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef } from 'react';
 import { C, formatNaira } from '../App';
-import { MessageCircle, Send, ArrowLeft, X, Loader, User, Trash2, CheckCircle, XCircle, Clock, AlertTriangle } from 'lucide-react';
+import { MessageCircle, Send, ArrowLeft, X, Loader, User, Trash2 } from 'lucide-react';
 
 export default function Admin() {
   // Auth state
@@ -50,7 +50,14 @@ export default function Admin() {
     first_deposit_minimum: 300,
     first_deposit_bonus_amount: 100,
     ip_restriction_enabled: true,
-    fingerprint_restriction_enabled: true
+    fingerprint_restriction_enabled: true,
+    // Dollar Card Settings
+    dollarcard_enabled: true,
+    card_requires_kyc: true,
+    card_funding_min: 500,
+    card_funding_max: 500000,
+    card_creation_fee: 0,
+    card_funding_fee_percent: 0
   });
   const [search, setSearch] = useState('');
   const [selUser, setSelUser] = useState(null);
@@ -86,11 +93,6 @@ export default function Admin() {
 
   // Log search
   const [logSearch, setLogSearch] = useState('');
-
-  // Pending actions state
-  const [pendingActions, setPendingActions] = useState([]);
-  const [loadingActions, setLoadingActions] = useState(false);
-  const [processingAction, setProcessingAction] = useState(null);
 
   // Exchange rate state
   const [exchangeRates, setExchangeRates] = useState({
@@ -266,58 +268,6 @@ export default function Admin() {
 
     } catch (e) { console.error(e); }
     setLoading(false);
-  };
-
-
-  // PENDING ACTIONS FUNCTIONS
-  const loadPendingActions = async () => {
-    setLoadingActions(true);
-    try {
-      const res = await fetch('/api/admin/pending-actions', { headers: { 'x-admin-key': adminKey } });
-      const data = await res.json();
-      if (data.requests) setPendingActions(data.requests);
-    } catch (e) { console.error('Load pending actions error:', e); }
-    setLoadingActions(false);
-  };
-
-  const approveAction = async (id) => {
-    if (!confirm('Approve this action? This will modify the user balance/status.')) return;
-    setProcessingAction(id);
-    try {
-      const res = await fetch(`/api/admin/approve-action/${id}`, {
-        method: 'POST',
-        headers: { 'x-admin-key': adminKey }
-      });
-      const data = await res.json();
-      if (data.success) {
-        alert('Action approved and executed!');
-        loadPendingActions();
-        fetchData();
-      } else {
-        alert(data.error || 'Failed to approve');
-      }
-    } catch (e) {
-      alert('Error approving action');
-    }
-    setProcessingAction(null);
-  };
-
-  const rejectAction = async (id) => {
-    if (!confirm('Reject this action request?')) return;
-    setProcessingAction(id);
-    try {
-      const res = await fetch(`/api/admin/reject-action/${id}`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'x-admin-key': adminKey }
-      });
-      const data = await res.json();
-      if (data.success) {
-        loadPendingActions();
-      }
-    } catch (e) {
-      alert('Error rejecting action');
-    }
-    setProcessingAction(null);
   };
 
   // SUPPORT MESSAGES FUNCTIONS
@@ -522,9 +472,11 @@ export default function Admin() {
     } catch (e) { alert('Failed'); }
   };
 
-  // TOGGLE SERVICE
-  const toggleService = async (serviceKey) => {
-    const newStatus = { ...systemStatus, [serviceKey]: !systemStatus[serviceKey] };
+  // TOGGLE SERVICE (handles both boolean toggles and numeric values)
+  const toggleService = async (serviceKey, value) => {
+    // If value is provided, use it; otherwise toggle the boolean
+    const newValue = value !== undefined ? value : !systemStatus[serviceKey];
+    const newStatus = { ...systemStatus, [serviceKey]: newValue };
     try {
       const r = await fetch('/api/admin/settings/system', {
         method: 'PUT',
@@ -577,7 +529,6 @@ export default function Admin() {
       if (r.ok) {
         const data = await r.json();
         fetchExchangeRates();
-      loadPendingActions();
         alert(`Exchange rate mode set to ${mode}`);
       } else {
         alert('Failed to update mode');
@@ -605,7 +556,6 @@ export default function Admin() {
       
       if (r.ok) {
         fetchExchangeRates();
-      loadPendingActions();
         alert('Manual rate saved!');
       } else {
         alert('Failed to save rate');
@@ -667,7 +617,6 @@ export default function Admin() {
     if (loggedIn && adminKey) {
       fetchData();
       fetchExchangeRates();
-      loadPendingActions();
     }
   }, [loggedIn, adminKey]);
   useEffect(() => { 
@@ -720,7 +669,6 @@ export default function Admin() {
 
   const tabs = [
     { id: 'overview', name: '📊 Overview' },
-    { id: 'approvals', name: `⏳ Approvals${pendingActions.filter(a => a.status === 'pending').length > 0 ? ` (${pendingActions.filter(a => a.status === 'pending').length})` : ''}` },
     { id: 'users', name: '👥 Users' },
     { id: 'transactions', name: '💳 Transactions' },
     { id: 'messages', name: `💬 Messages${unreadSupportCount > 0 ? ` (${unreadSupportCount})` : ''}` },
@@ -804,132 +752,6 @@ export default function Admin() {
                       </div>
                     );
                   })}
-                </div>
-              </div>
-            </div>
-          )}
-
-
-          {/* APPROVALS */}
-          {tab === 'approvals' && (
-            <div>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 20 }}>
-                <h2 style={{ fontSize: 20, fontWeight: 700, color: C.text, margin: 0 }}>
-                  Pending Approvals ({pendingActions.filter(a => a.status === 'pending').length})
-                </h2>
-                <button onClick={loadPendingActions} disabled={loadingActions} style={{ padding: '8px 16px', borderRadius: 8, background: C.bgGlass, border: `1px solid ${C.border}`, color: C.text, cursor: 'pointer' }}>
-                  {loadingActions ? '...' : '🔄 Refresh'}
-                </button>
-              </div>
-
-              {/* Pending Actions */}
-              <div style={{ marginBottom: 32 }}>
-                <h3 style={{ fontSize: 16, color: '#F59E0B', marginBottom: 16 }}>⏳ Awaiting Your Approval</h3>
-                <div style={{ background: C.bgCard, borderRadius: 12, overflow: 'hidden', border: `1px solid ${C.border}` }}>
-                  {loadingActions ? (
-                    <div style={{ padding: 60, textAlign: 'center', color: C.textMuted }}><Loader size={24} style={{ animation: 'spin 1s linear infinite' }} /></div>
-                  ) : pendingActions.filter(a => a.status === 'pending').length === 0 ? (
-                    <div style={{ padding: 60, textAlign: 'center', color: C.textMuted }}>
-                      <CheckCircle size={48} style={{ opacity: 0.3, marginBottom: 12 }} />
-                      <p>No pending requests</p>
-                    </div>
-                  ) : (
-                    pendingActions.filter(a => a.status === 'pending').map(action => (
-                      <div key={action.id} style={{ padding: 20, borderBottom: `1px solid ${C.border}`, display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 16 }}>
-                        <div style={{ flex: 1, minWidth: 250 }}>
-                          <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 8 }}>
-                            <span style={{ 
-                              padding: '4px 12px', borderRadius: 6, fontSize: 12, fontWeight: 700,
-                              background: action.action_type === 'credit' ? 'rgba(16,185,129,0.2)' : action.action_type === 'debit' ? 'rgba(239,68,68,0.2)' : 'rgba(139,92,246,0.2)',
-                              color: action.action_type === 'credit' ? '#10B981' : action.action_type === 'debit' ? '#EF4444' : '#8B5CF6',
-                              textTransform: 'uppercase'
-                            }}>
-                              {action.action_type}
-                            </span>
-                            {action.amount > 0 && <span style={{ fontSize: 20, fontWeight: 700, color: C.text }}>{formatNaira(action.amount)}</span>}
-                          </div>
-                          <p style={{ color: C.text, fontSize: 14, margin: '0 0 4px' }}>
-                            👤 {action.user_name} ({action.user_email})
-                          </p>
-                          <p style={{ color: C.textMuted, fontSize: 13, margin: '0 0 4px' }}>
-                            Current Balance: {formatNaira(action.user_balance || 0)}
-                          </p>
-                          <p style={{ color: C.textSec, fontSize: 13, margin: '0 0 4px' }}>
-                            📝 Reason: {action.reason}
-                          </p>
-                          <p style={{ color: C.textMuted, fontSize: 12, margin: 0 }}>
-                            Requested by: {action.requested_by} • {new Date(action.created_at).toLocaleString()}
-                          </p>
-                        </div>
-                        <div style={{ display: 'flex', gap: 10 }}>
-                          <button
-                            onClick={() => approveAction(action.id)}
-                            disabled={processingAction === action.id}
-                            style={{ 
-                              padding: '10px 20px', borderRadius: 8, 
-                              background: 'linear-gradient(135deg, #10B981, #059669)', 
-                              border: 'none', color: '#fff', fontSize: 14, fontWeight: 600,
-                              cursor: processingAction === action.id ? 'wait' : 'pointer',
-                              opacity: processingAction === action.id ? 0.7 : 1,
-                              display: 'flex', alignItems: 'center', gap: 6
-                            }}
-                          >
-                            <CheckCircle size={16} /> Approve
-                          </button>
-                          <button
-                            onClick={() => rejectAction(action.id)}
-                            disabled={processingAction === action.id}
-                            style={{ 
-                              padding: '10px 20px', borderRadius: 8, 
-                              background: 'rgba(239,68,68,0.15)', 
-                              border: '1px solid rgba(239,68,68,0.3)', 
-                              color: '#EF4444', fontSize: 14, fontWeight: 600,
-                              cursor: processingAction === action.id ? 'wait' : 'pointer',
-                              display: 'flex', alignItems: 'center', gap: 6
-                            }}
-                          >
-                            <XCircle size={16} /> Reject
-                          </button>
-                        </div>
-                      </div>
-                    ))
-                  )}
-                </div>
-              </div>
-
-              {/* Recent History */}
-              <div>
-                <h3 style={{ fontSize: 16, color: C.textMuted, marginBottom: 16 }}>📋 Recent History</h3>
-                <div style={{ background: C.bgCard, borderRadius: 12, overflow: 'hidden', border: `1px solid ${C.border}` }}>
-                  {pendingActions.filter(a => a.status !== 'pending').length === 0 ? (
-                    <div style={{ padding: 40, textAlign: 'center', color: C.textMuted }}>No processed actions yet</div>
-                  ) : (
-                    pendingActions.filter(a => a.status !== 'pending').slice(0, 20).map(action => (
-                      <div key={action.id} style={{ padding: 14, borderBottom: `1px solid ${C.border}`, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                        <div>
-                          <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 4 }}>
-                            <span style={{ 
-                              padding: '2px 8px', borderRadius: 4, fontSize: 11, fontWeight: 600,
-                              background: action.action_type === 'credit' ? 'rgba(16,185,129,0.15)' : 'rgba(239,68,68,0.15)',
-                              color: action.action_type === 'credit' ? '#10B981' : '#EF4444'
-                            }}>
-                              {action.action_type}
-                            </span>
-                            {action.amount > 0 && <span style={{ color: C.text, fontWeight: 600 }}>{formatNaira(action.amount)}</span>}
-                            <span style={{ color: C.textMuted, fontSize: 13 }}>→ {action.user_name}</span>
-                          </div>
-                          <p style={{ color: C.textMuted, fontSize: 12, margin: 0 }}>{action.reason}</p>
-                        </div>
-                        <span style={{ 
-                          padding: '4px 12px', borderRadius: 20, fontSize: 11, fontWeight: 600,
-                          background: action.status === 'approved' ? 'rgba(16,185,129,0.15)' : 'rgba(239,68,68,0.15)',
-                          color: action.status === 'approved' ? '#10B981' : '#EF4444'
-                        }}>
-                          {action.status === 'approved' ? '✓ Approved' : '✗ Rejected'}
-                        </span>
-                      </div>
-                    ))
-                  )}
                 </div>
               </div>
             </div>
@@ -1610,6 +1432,7 @@ export default function Admin() {
                     { key: 'giftcards_enabled', label: '🎁 Gift Cards' },
                     { key: 'international_enabled', label: '🌍 Int\'l Topup' },
                     { key: 'betting_enabled', label: '⚽ Betting' },
+                    { key: 'dollarcard_enabled', label: '💳 Dollar Card' },
                   ].map(service => (
                     <div key={service.key} onClick={() => toggleService(service.key)} style={{ background: systemStatus[service.key] !== false ? 'rgba(16,185,129,0.1)' : 'rgba(239,68,68,0.1)', border: `1px solid ${systemStatus[service.key] !== false ? 'rgba(16,185,129,0.3)' : 'rgba(239,68,68,0.3)'}`, borderRadius: 10, padding: 14, cursor: 'pointer', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                       <span style={{ color: C.text, fontSize: 13, fontWeight: 500 }}>{service.label}</span>
@@ -1677,6 +1500,109 @@ export default function Admin() {
                 <p style={{ color: C.textMuted, fontSize: 11, marginTop: 12, marginBottom: 0 }}>
                   💡 IP + Fingerprint together = maximum protection. Fraudsters can't bypass with VPN alone.
                 </p>
+              </div>
+
+              {/* DOLLAR CARD SETTINGS */}
+              <div style={{ background: C.bgCard, border: `1px solid ${C.border}`, borderRadius: 12, padding: 20, marginBottom: 20 }}>
+                <h3 style={{ color: C.text, fontSize: 16, fontWeight: 600, marginBottom: 16 }}>💳 Dollar Card Settings</h3>
+                
+                {/* Master Toggle */}
+                <div style={{ background: systemStatus.dollarcard_enabled ? 'rgba(6,182,212,0.1)' : 'rgba(239,68,68,0.1)', border: `1px solid ${systemStatus.dollarcard_enabled ? 'rgba(6,182,212,0.3)' : 'rgba(239,68,68,0.3)'}`, borderRadius: 12, padding: 16, marginBottom: 16 }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
+                    <div>
+                      <p style={{ color: C.text, fontWeight: 600, margin: 0 }}>💳 Dollar Card Service</p>
+                      <p style={{ color: C.textMuted, fontSize: 12, margin: '4px 0 0' }}>Enable/disable dollar card creation and funding</p>
+                    </div>
+                    <div onClick={() => toggleService('dollarcard_enabled')} style={{ width: 50, height: 28, borderRadius: 14, background: systemStatus.dollarcard_enabled ? '#06B6D4' : '#6b7280', padding: 3, cursor: 'pointer' }}>
+                      <div style={{ width: 22, height: 22, borderRadius: 11, background: '#fff', transform: systemStatus.dollarcard_enabled ? 'translateX(22px)' : 'translateX(0)', transition: 'all 0.2s' }} />
+                    </div>
+                  </div>
+                  {systemStatus.dollarcard_enabled ? (
+                    <p style={{ color: '#06B6D4', fontSize: 12, fontWeight: 600, margin: 0 }}>✅ Dollar Cards ACTIVE - Users can create and fund cards</p>
+                  ) : (
+                    <p style={{ color: '#ef4444', fontSize: 12, fontWeight: 600, margin: 0 }}>❌ Dollar Cards DISABLED - Feature hidden from users</p>
+                  )}
+                </div>
+
+                {/* KYC Requirement Toggle */}
+                <div style={{ background: systemStatus.card_requires_kyc ? 'rgba(245,158,11,0.1)' : 'rgba(16,185,129,0.1)', border: `1px solid ${systemStatus.card_requires_kyc ? 'rgba(245,158,11,0.3)' : 'rgba(16,185,129,0.3)'}`, borderRadius: 12, padding: 16, marginBottom: 16 }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
+                    <div>
+                      <p style={{ color: C.text, fontWeight: 600, margin: 0 }}>🪪 Require KYC</p>
+                      <p style={{ color: C.textMuted, fontSize: 12, margin: '4px 0 0' }}>Users must verify identity before getting a card</p>
+                    </div>
+                    <div onClick={() => toggleService('card_requires_kyc')} style={{ width: 50, height: 28, borderRadius: 14, background: systemStatus.card_requires_kyc ? '#f59e0b' : '#10b981', padding: 3, cursor: 'pointer' }}>
+                      <div style={{ width: 22, height: 22, borderRadius: 11, background: '#fff', transform: systemStatus.card_requires_kyc ? 'translateX(22px)' : 'translateX(0)', transition: 'all 0.2s' }} />
+                    </div>
+                  </div>
+                  {systemStatus.card_requires_kyc ? (
+                    <p style={{ color: '#f59e0b', fontSize: 12, fontWeight: 600, margin: 0 }}>🔒 KYC Required - Only verified users can create cards</p>
+                  ) : (
+                    <p style={{ color: '#10b981', fontSize: 12, fontWeight: 600, margin: 0 }}>🔓 KYC Optional - Any user can create a card (testing mode)</p>
+                  )}
+                </div>
+
+                {/* Funding Limits */}
+                <div style={{ background: 'rgba(139,92,246,0.1)', border: '1px solid rgba(139,92,246,0.3)', borderRadius: 12, padding: 16, marginBottom: 16 }}>
+                  <p style={{ color: '#8B5CF6', fontWeight: 600, margin: '0 0 12px' }}>💰 Funding Limits</p>
+                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
+                    <div>
+                      <label style={{ display: 'block', color: C.textMuted, fontSize: 11, marginBottom: 6 }}>Minimum (₦)</label>
+                      <input 
+                        type="number" 
+                        value={systemStatus.card_funding_min || 500} 
+                        onChange={e => setSystemStatus({ ...systemStatus, card_funding_min: parseInt(e.target.value) || 500 })}
+                        onBlur={() => toggleService('card_funding_min', systemStatus.card_funding_min)}
+                        style={{ width: '100%', padding: 12, borderRadius: 8, background: C.bg, border: `1px solid ${C.border}`, color: C.text, fontSize: 14, fontWeight: 600, boxSizing: 'border-box' }} 
+                      />
+                    </div>
+                    <div>
+                      <label style={{ display: 'block', color: C.textMuted, fontSize: 11, marginBottom: 6 }}>Maximum (₦)</label>
+                      <input 
+                        type="number" 
+                        value={systemStatus.card_funding_max || 500000} 
+                        onChange={e => setSystemStatus({ ...systemStatus, card_funding_max: parseInt(e.target.value) || 500000 })}
+                        onBlur={() => toggleService('card_funding_max', systemStatus.card_funding_max)}
+                        style={{ width: '100%', padding: 12, borderRadius: 8, background: C.bg, border: `1px solid ${C.border}`, color: C.text, fontSize: 14, fontWeight: 600, boxSizing: 'border-box' }} 
+                      />
+                    </div>
+                  </div>
+                  <p style={{ color: C.textMuted, fontSize: 11, marginTop: 10, marginBottom: 0 }}>
+                    💡 Users can fund between ₦{(systemStatus.card_funding_min || 500).toLocaleString()} - ₦{(systemStatus.card_funding_max || 500000).toLocaleString()} per transaction
+                  </p>
+                </div>
+
+                {/* Fees */}
+                <div style={{ background: 'rgba(34,197,94,0.1)', border: '1px solid rgba(34,197,94,0.3)', borderRadius: 12, padding: 16 }}>
+                  <p style={{ color: '#22C55E', fontWeight: 600, margin: '0 0 12px' }}>💵 Card Fees</p>
+                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
+                    <div>
+                      <label style={{ display: 'block', color: C.textMuted, fontSize: 11, marginBottom: 6 }}>Creation Fee (₦)</label>
+                      <input 
+                        type="number" 
+                        value={systemStatus.card_creation_fee || 0} 
+                        onChange={e => setSystemStatus({ ...systemStatus, card_creation_fee: parseInt(e.target.value) || 0 })}
+                        onBlur={() => toggleService('card_creation_fee', systemStatus.card_creation_fee)}
+                        style={{ width: '100%', padding: 12, borderRadius: 8, background: C.bg, border: `1px solid ${C.border}`, color: C.text, fontSize: 14, fontWeight: 600, boxSizing: 'border-box' }} 
+                      />
+                    </div>
+                    <div>
+                      <label style={{ display: 'block', color: C.textMuted, fontSize: 11, marginBottom: 6 }}>Funding Fee (%)</label>
+                      <input 
+                        type="number" 
+                        step="0.1"
+                        value={systemStatus.card_funding_fee_percent || 0} 
+                        onChange={e => setSystemStatus({ ...systemStatus, card_funding_fee_percent: parseFloat(e.target.value) || 0 })}
+                        onBlur={() => toggleService('card_funding_fee_percent', systemStatus.card_funding_fee_percent)}
+                        style={{ width: '100%', padding: 12, borderRadius: 8, background: C.bg, border: `1px solid ${C.border}`, color: C.text, fontSize: 14, fontWeight: 600, boxSizing: 'border-box' }} 
+                      />
+                    </div>
+                  </div>
+                  <p style={{ color: C.textMuted, fontSize: 11, marginTop: 10, marginBottom: 0 }}>
+                    {systemStatus.card_creation_fee > 0 ? `💳 Card creation: ₦${systemStatus.card_creation_fee.toLocaleString()}` : '💳 Card creation: FREE'} • 
+                    {systemStatus.card_funding_fee_percent > 0 ? ` 💰 Funding fee: ${systemStatus.card_funding_fee_percent}%` : ' 💰 Funding fee: FREE'}
+                  </p>
+                </div>
               </div>
 
               {/* BONUS SETTINGS */}
