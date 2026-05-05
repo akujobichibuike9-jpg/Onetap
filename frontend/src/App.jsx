@@ -27,6 +27,7 @@ import Betting from './pages/Betting';
 import CBT from './pages/CBT';
 import StudyHub from './pages/StudyHub';
 import DollarCard from './components/DollarCard';
+import VirtualNumbers from './pages/VirtualNumbers';
 
 /* =======================
    Constants & Helpers
@@ -362,6 +363,7 @@ export default function App() {
           <Route path="/cbt" element={<ProtectedRoute><CBT /></ProtectedRoute>} />
           <Route path="/studyhub" element={<StudyHub />} />
           <Route path="/wallet" element={<DollarCard />} />
+          <Route path="/virtual-numbers" element={<ProtectedRoute><VirtualNumbers /></ProtectedRoute>} />
 
           
           {/* Catch-all - redirect to auth */}

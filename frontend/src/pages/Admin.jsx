@@ -57,7 +57,10 @@ export default function Admin() {
     card_funding_min: 500,
     card_funding_max: 500000,
     card_creation_fee: 0,
-    card_funding_fee_percent: 0
+    card_funding_fee_percent: 0,
+    // SMS Virtual Numbers Settings
+    sms_enabled: true,
+    sms_markup_percent: 30
   });
   const [search, setSearch] = useState('');
   const [selUser, setSelUser] = useState(null);
@@ -1433,6 +1436,7 @@ export default function Admin() {
                     { key: 'international_enabled', label: '🌍 Int\'l Topup' },
                     { key: 'betting_enabled', label: '⚽ Betting' },
                     { key: 'dollarcard_enabled', label: '💳 Dollar Card' },
+                    { key: 'sms_enabled', label: '📱 Virtual Numbers' },
                   ].map(service => (
                     <div key={service.key} onClick={() => toggleService(service.key)} style={{ background: systemStatus[service.key] !== false ? 'rgba(16,185,129,0.1)' : 'rgba(239,68,68,0.1)', border: `1px solid ${systemStatus[service.key] !== false ? 'rgba(16,185,129,0.3)' : 'rgba(239,68,68,0.3)'}`, borderRadius: 10, padding: 14, cursor: 'pointer', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                       <span style={{ color: C.text, fontSize: 13, fontWeight: 500 }}>{service.label}</span>
@@ -1601,6 +1605,50 @@ export default function Admin() {
                   <p style={{ color: C.textMuted, fontSize: 11, marginTop: 10, marginBottom: 0 }}>
                     {systemStatus.card_creation_fee > 0 ? `💳 Card creation: ₦${systemStatus.card_creation_fee.toLocaleString()}` : '💳 Card creation: FREE'} • 
                     {systemStatus.card_funding_fee_percent > 0 ? ` 💰 Funding fee: ${systemStatus.card_funding_fee_percent}%` : ' 💰 Funding fee: FREE'}
+                  </p>
+                </div>
+              </div>
+
+              {/* SMS VIRTUAL NUMBERS SETTINGS */}
+              <div style={{ background: C.bgCard, border: `1px solid ${C.border}`, borderRadius: 12, padding: 20, marginBottom: 20 }}>
+                <h3 style={{ color: C.text, fontSize: 16, fontWeight: 600, marginBottom: 16 }}>📱 Virtual Numbers (SMS)</h3>
+                
+                {/* Master Toggle */}
+                <div style={{ background: systemStatus.sms_enabled ? 'rgba(16,185,129,0.1)' : 'rgba(239,68,68,0.1)', border: `1px solid ${systemStatus.sms_enabled !== false ? 'rgba(16,185,129,0.3)' : 'rgba(239,68,68,0.3)'}`, borderRadius: 12, padding: 16, marginBottom: 16 }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
+                    <div>
+                      <p style={{ color: C.text, fontWeight: 600, margin: 0 }}>📱 Virtual Numbers Service</p>
+                      <p style={{ color: C.textMuted, fontSize: 12, margin: '4px 0 0' }}>Enable/disable SMS verification number purchases</p>
+                    </div>
+                    <div onClick={() => toggleService('sms_enabled')} style={{ width: 50, height: 28, borderRadius: 14, background: systemStatus.sms_enabled !== false ? '#10b981' : '#6b7280', padding: 3, cursor: 'pointer' }}>
+                      <div style={{ width: 22, height: 22, borderRadius: 11, background: '#fff', transform: systemStatus.sms_enabled !== false ? 'translateX(22px)' : 'translateX(0)', transition: 'all 0.2s' }} />
+                    </div>
+                  </div>
+                  {systemStatus.sms_enabled !== false ? (
+                    <p style={{ color: '#10b981', fontSize: 12, fontWeight: 600, margin: 0 }}>✅ Virtual Numbers ACTIVE - Users can purchase OTP numbers</p>
+                  ) : (
+                    <p style={{ color: '#ef4444', fontSize: 12, fontWeight: 600, margin: 0 }}>❌ Virtual Numbers DISABLED - Feature hidden from users</p>
+                  )}
+                </div>
+
+                {/* Markup Percentage */}
+                <div style={{ background: 'rgba(245,158,11,0.1)', border: '1px solid rgba(245,158,11,0.3)', borderRadius: 12, padding: 16 }}>
+                  <p style={{ color: '#F59E0B', fontWeight: 600, margin: '0 0 12px' }}>💰 Profit Markup</p>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+                    <div style={{ flex: 1 }}>
+                      <label style={{ display: 'block', color: C.textMuted, fontSize: 11, marginBottom: 6 }}>Markup Percentage (%)</label>
+                      <input 
+                        type="number" 
+                        step="1"
+                        value={systemStatus.sms_markup_percent || 30} 
+                        onChange={e => setSystemStatus({ ...systemStatus, sms_markup_percent: parseInt(e.target.value) || 30 })}
+                        onBlur={() => toggleService('sms_markup_percent', systemStatus.sms_markup_percent)}
+                        style={{ width: '100%', padding: 12, borderRadius: 8, background: C.bg, border: `1px solid ${C.border}`, color: C.text, fontSize: 14, fontWeight: 600, boxSizing: 'border-box' }} 
+                      />
+                    </div>
+                  </div>
+                  <p style={{ color: C.textMuted, fontSize: 11, marginTop: 10, marginBottom: 0 }}>
+                    💡 Example: If SMSPool charges $1, you charge ${((1 * (1 + (systemStatus.sms_markup_percent || 30) / 100))).toFixed(2)} ({systemStatus.sms_markup_percent || 30}% profit)
                   </p>
                 </div>
               </div>

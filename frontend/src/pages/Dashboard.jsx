@@ -1003,6 +1003,7 @@ const SERVICE_CATEGORIES = {
     { id: 'studyhub', name: 'AI Study Hub', icon: Brain, color: '#10B981', path: '/studyhub', special: 'studyhub' },
   ]},
   others: { name: 'Others', services: [
+    { id: 'sms', name: 'Virtual Numbers', icon: null, emoji: '📱', color: '#8B5CF6', path: '/virtual-numbers' },
     { id: 'giftcards', name: 'Gift Cards', icon: Gift, color: '#EC4899', path: '/giftcards' },
     { id: 'kyc', name: 'KYC Verification', icon: Shield, color: '#10B981', path: '/kyc' },
   ]}
