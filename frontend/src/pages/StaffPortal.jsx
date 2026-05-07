@@ -71,7 +71,7 @@ export default function StaffPortal() {
     if (!password) { setLoginErr('Enter password'); return; }
     setLoading(true); setLoginErr('');
     try {
-      const r = await fetch(`${API}/api/staff-portal/staff`, { headers: { 'x-staff-portal-password': password } });
+      const r = await fetch(`${API}/staff-portal/staff`, { headers: { 'x-staff-portal-password': password } });
       if (r.ok) { const data = await r.json(); setPortalPassword(password); setAuthenticated(true); setStaff(data.staff || []); }
       else setLoginErr('Invalid password');
     } catch (e) { setLoginErr('Connection failed'); }
@@ -79,14 +79,14 @@ export default function StaffPortal() {
   };
 
   const fetchStaff = async () => {
-    try { const r = await fetch(`${API}/api/staff-portal/staff`, { headers: { 'x-staff-portal-password': portalPassword } }); if (r.ok) { const d = await r.json(); setStaff(d.staff || []); } } catch (e) {}
+    try { const r = await fetch(`${API}/staff-portal/staff`, { headers: { 'x-staff-portal-password': portalPassword } }); if (r.ok) { const d = await r.json(); setStaff(d.staff || []); } } catch (e) {}
   };
 
   const handleAddStaff = async () => {
     if (!form.full_name || !form.role) { alert('Name and role are required'); return; }
     setLoading(true);
     try {
-      const r = await fetch(`${API}/api/staff-portal/staff`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-staff-portal-password': portalPassword }, body: JSON.stringify(form) });
+      const r = await fetch(`${API}/staff-portal/staff`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-staff-portal-password': portalPassword }, body: JSON.stringify(form) });
       const d = await r.json();
       if (r.ok) { alert(`Staff added! ID: ${d.staff.staff_id}`); setShowAddModal(false); resetForm(); fetchStaff(); }
       else alert(d.error || 'Failed');
@@ -98,7 +98,7 @@ export default function StaffPortal() {
     if (!form.full_name || !form.role) { alert('Name and role are required'); return; }
     setLoading(true);
     try {
-      const r = await fetch(`${API}/api/staff-portal/staff/${selectedStaff.id}`, { method: 'PUT', headers: { 'Content-Type': 'application/json', 'x-staff-portal-password': portalPassword }, body: JSON.stringify(form) });
+      const r = await fetch(`${API}/staff-portal/staff/${selectedStaff.id}`, { method: 'PUT', headers: { 'Content-Type': 'application/json', 'x-staff-portal-password': portalPassword }, body: JSON.stringify(form) });
       if (r.ok) { alert('Updated!'); setShowEditModal(false); setSelectedStaff(null); fetchStaff(); }
       else { const d = await r.json(); alert(d.error || 'Failed'); }
     } catch (e) { alert('Failed'); }
@@ -107,12 +107,12 @@ export default function StaffPortal() {
 
   const handleStatusChange = async (s, newStatus) => {
     if (!confirm(newStatus === 'fired' ? `Fire ${s.full_name}? Their badge will stop verifying.` : `Reactivate ${s.full_name}?`)) return;
-    try { const r = await fetch(`${API}/api/staff-portal/staff/${s.id}/status`, { method: 'PATCH', headers: { 'Content-Type': 'application/json', 'x-staff-portal-password': portalPassword }, body: JSON.stringify({ status: newStatus }) }); if (r.ok) fetchStaff(); else alert('Failed'); } catch (e) { alert('Failed'); }
+    try { const r = await fetch(`${API}/staff-portal/staff/${s.id}/status`, { method: 'PATCH', headers: { 'Content-Type': 'application/json', 'x-staff-portal-password': portalPassword }, body: JSON.stringify({ status: newStatus }) }); if (r.ok) fetchStaff(); else alert('Failed'); } catch (e) { alert('Failed'); }
   };
 
   const handleDelete = async (s) => {
     if (!confirm(`Permanently delete ${s.full_name}? This cannot be undone.`)) return;
-    try { const r = await fetch(`${API}/api/staff-portal/staff/${s.id}`, { method: 'DELETE', headers: { 'x-staff-portal-password': portalPassword } }); if (r.ok) fetchStaff(); else alert('Failed'); } catch (e) { alert('Failed'); }
+    try { const r = await fetch(`${API}/staff-portal/staff/${s.id}`, { method: 'DELETE', headers: { 'x-staff-portal-password': portalPassword } }); if (r.ok) fetchStaff(); else alert('Failed'); } catch (e) { alert('Failed'); }
   };
 
   const openEdit = (m) => { setSelectedStaff(m); setForm({ full_name: m.full_name, role: m.role, email: m.email || '', phone: m.phone || '', department: m.department || '', photo_url: '', date_employed: m.date_employed?.split('T')[0] || '' }); setShowEditModal(true); };
