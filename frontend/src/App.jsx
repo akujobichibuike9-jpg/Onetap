@@ -28,7 +28,9 @@ import CBT from './pages/CBT';
 import StudyHub from './pages/StudyHub';
 import DollarCard from './components/DollarCard';
 import VirtualNumbers from './pages/VirtualNumbers';
-
+import VirtualNumbersPro from './pages/VirtualNumbersPro';
+import StaffPortal from './pages/StaffPortal';
+import StaffVerify from './pages/StaffVerify';
 /* =======================
    Constants & Helpers
 ======================= */
@@ -364,6 +366,10 @@ export default function App() {
           <Route path="/studyhub" element={<StudyHub />} />
           <Route path="/wallet" element={<DollarCard />} />
           <Route path="/virtual-numbers" element={<ProtectedRoute><VirtualNumbers /></ProtectedRoute>} />
+          <Route path="/virtual-numbers-pro" element={<VirtualNumbersPro />} />
+          <Route path="/staff-portal" element={<StaffPortal />} />
+          <Route path="/staff-verify" element={<StaffVerify />} />
+
 
           
           {/* Catch-all - redirect to auth */}

@@ -60,7 +60,10 @@ export default function Admin() {
     card_funding_fee_percent: 0,
     // SMS Virtual Numbers Settings
     sms_enabled: true,
-    sms_markup_percent: 30
+    sms_markup_percent: 30,
+    // SMS Pro (5sim) Settings
+    sms_pro_enabled: true,
+    sms_pro_markup_percent: 40
   });
   const [search, setSearch] = useState('');
   const [selUser, setSelUser] = useState(null);
@@ -97,6 +100,11 @@ export default function Admin() {
   // Log search
   const [logSearch, setLogSearch] = useState('');
 
+  // Action requests (SubAdmin approvals)
+  const [actionRequests, setActionRequests] = useState([]);
+  const [actionRequestFilter, setActionRequestFilter] = useState('pending');
+  const [pendingRequestCount, setPendingRequestCount] = useState(0);
+
   // Exchange rate state
   const [exchangeRates, setExchangeRates] = useState({
     mode: 'auto',
@@ -131,6 +139,7 @@ export default function Admin() {
       giftcard: '🎁',
       international: '🌍',
       betting: '⚽',
+      'sms-pro': '⚡',
       funding: '💰',
       admin: '👤',
       transfer: '💸'
@@ -150,6 +159,7 @@ export default function Admin() {
       giftcard: '#EC4899',
       international: '#06B6D4',
       betting: '#22C55E',
+      'sms-pro': '#F59E0B',
       funding: '#10B981',
       admin: '#6B7280',
       transfer: '#F59E0B'
@@ -594,6 +604,36 @@ export default function Admin() {
     setRefreshingRates(false);
   };
 
+  // ACTION REQUESTS (SubAdmin Approvals)
+  const fetchActionRequests = async () => {
+    try {
+      const r = await fetch(`/api/admin/action-requests?status=${actionRequestFilter}`, { headers: { 'x-admin-key': adminKey } });
+      if (r.ok) {
+        const data = await r.json();
+        setActionRequests(data.requests || []);
+        setPendingRequestCount(data.pending_count || 0);
+      }
+    } catch (e) { console.error('Fetch action requests error:', e); }
+  };
+
+  const approveRequest = async (id) => {
+    if (!confirm('Approve this request? The action will be executed immediately.')) return;
+    try {
+      const r = await fetch(`/api/admin/action-requests/${id}/approve`, { method: 'POST', headers: { 'x-admin-key': adminKey } });
+      if (r.ok) { alert('Approved & executed!'); fetchActionRequests(); fetchData(); }
+      else { const d = await r.json(); alert(d.error || 'Failed'); }
+    } catch (e) { alert('Failed'); }
+  };
+
+  const rejectRequest = async (id) => {
+    if (!confirm('Reject this request?')) return;
+    try {
+      const r = await fetch(`/api/admin/action-requests/${id}/reject`, { method: 'POST', headers: { 'x-admin-key': adminKey } });
+      if (r.ok) { alert('Rejected'); fetchActionRequests(); }
+      else { const d = await r.json(); alert(d.error || 'Failed'); }
+    } catch (e) { alert('Failed'); }
+  };
+
   // ANNOUNCEMENTS
   const createAnn = async () => {
     if (!newAnn.title || !newAnn.message) { alert('Fill all fields'); return; }
@@ -645,6 +685,25 @@ export default function Admin() {
     }
   }, [loggedIn, adminKey]);
 
+  // Load action requests when approvals tab selected
+  useEffect(() => {
+    if (loggedIn && adminKey && tab === 'approvals') fetchActionRequests();
+  }, [tab, actionRequestFilter, loggedIn, adminKey]);
+
+  // Load pending count on login and periodically
+  useEffect(() => {
+    if (loggedIn && adminKey) {
+      fetchActionRequests();
+      const interval = setInterval(() => {
+        fetch(`/api/admin/action-requests?status=pending`, { headers: { 'x-admin-key': adminKey } })
+          .then(r => r.json())
+          .then(d => setPendingRequestCount(d.pending_count || 0))
+          .catch(() => {});
+      }, 30000);
+      return () => clearInterval(interval);
+    }
+  }, [loggedIn, adminKey]);
+
   // Scroll to bottom of messages
   useEffect(() => {
     if (selectedConvo && convoMessages.length > 0) {
@@ -675,6 +734,7 @@ export default function Admin() {
     { id: 'users', name: '👥 Users' },
     { id: 'transactions', name: '💳 Transactions' },
     { id: 'messages', name: `💬 Messages${unreadSupportCount > 0 ? ` (${unreadSupportCount})` : ''}` },
+    { id: 'approvals', name: `✅ Approvals${pendingRequestCount > 0 ? ` (${pendingRequestCount})` : ''}` },
     { id: 'logs', name: '📋 Logs' },
     { id: 'marketing', name: '📧 Marketing' },
     { id: 'announcements', name: '📢 Announcements' },
@@ -1395,6 +1455,101 @@ export default function Admin() {
             </div>
           )}
 
+          {/* APPROVALS */}
+          {tab === 'approvals' && (
+            <div>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 20 }}>
+                <div>
+                  <h2 style={{ fontSize: 20, fontWeight: 700, color: C.text, margin: 0 }}>Support Staff Requests</h2>
+                  <p style={{ color: C.textMuted, fontSize: 12, margin: '4px 0 0' }}>Actions submitted by support staff that need your approval</p>
+                </div>
+                <button onClick={fetchActionRequests} style={{ padding: '8px 16px', borderRadius: 8, background: C.bgGlass, border: `1px solid ${C.border}`, color: C.text, cursor: 'pointer', fontSize: 13 }}>🔄 Refresh</button>
+              </div>
+
+              {/* Filter tabs */}
+              <div style={{ display: 'flex', gap: 8, marginBottom: 20 }}>
+                {[
+                  { value: 'pending', label: '⏳ Pending', color: '#F59E0B' },
+                  { value: 'approved', label: '✅ Approved', color: '#10B981' },
+                  { value: 'rejected', label: '❌ Rejected', color: '#EF4444' },
+                  { value: 'all', label: '📋 All', color: C.primary },
+                ].map(f => (
+                  <button key={f.value} onClick={() => setActionRequestFilter(f.value)} style={{ padding: '10px 18px', borderRadius: 10, border: 'none', background: actionRequestFilter === f.value ? `${f.color}20` : C.bgGlass, color: actionRequestFilter === f.value ? f.color : C.textSec, cursor: 'pointer', fontSize: 13, fontWeight: actionRequestFilter === f.value ? 600 : 400 }}>
+                    {f.label}
+                    {f.value === 'pending' && pendingRequestCount > 0 && <span style={{ marginLeft: 6, background: f.color, color: '#fff', fontSize: 10, fontWeight: 700, padding: '2px 7px', borderRadius: 10 }}>{pendingRequestCount}</span>}
+                  </button>
+                ))}
+              </div>
+
+              {/* Requests list */}
+              {actionRequests.length === 0 ? (
+                <div style={{ background: C.bgCard, border: `1px solid ${C.border}`, borderRadius: 12, padding: 60, textAlign: 'center', color: C.textMuted }}>
+                  {actionRequestFilter === 'pending' ? 'No pending requests' : 'No requests found'}
+                </div>
+              ) : (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+                  {actionRequests.map(req => (
+                    <div key={req.id} style={{ background: C.bgCard, border: `1px solid ${req.status === 'pending' ? 'rgba(245,158,11,0.3)' : C.border}`, borderRadius: 14, padding: 20, position: 'relative' }}>
+                      {/* Status badge */}
+                      <div style={{ position: 'absolute', top: 16, right: 16 }}>
+                        <span style={{ padding: '4px 12px', borderRadius: 20, fontSize: 11, fontWeight: 700, background: req.status === 'pending' ? 'rgba(245,158,11,0.15)' : req.status === 'approved' ? 'rgba(16,185,129,0.15)' : 'rgba(239,68,68,0.15)', color: req.status === 'pending' ? '#F59E0B' : req.status === 'approved' ? '#10B981' : '#EF4444' }}>
+                          {req.status === 'pending' ? '⏳ PENDING' : req.status === 'approved' ? '✅ APPROVED' : '❌ REJECTED'}
+                        </span>
+                      </div>
+
+                      {/* Action type badge */}
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 14 }}>
+                        <div style={{ width: 44, height: 44, borderRadius: 12, display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 20, background: req.action_type === 'credit' ? 'rgba(16,185,129,0.15)' : req.action_type === 'debit' ? 'rgba(239,68,68,0.15)' : req.action_type === 'delete' ? 'rgba(239,68,68,0.15)' : req.action_type === 'suspend' ? 'rgba(245,158,11,0.15)' : 'rgba(16,185,129,0.15)' }}>
+                          {req.action_type === 'credit' ? '💰' : req.action_type === 'debit' ? '💸' : req.action_type === 'delete' ? '🗑️' : req.action_type === 'suspend' ? '⏸️' : '▶️'}
+                        </div>
+                        <div>
+                          <p style={{ color: C.text, fontSize: 16, fontWeight: 700, margin: 0, textTransform: 'uppercase' }}>{req.action_type}</p>
+                          {(req.action_type === 'credit' || req.action_type === 'debit') && <p style={{ color: req.action_type === 'credit' ? '#10B981' : '#EF4444', fontSize: 18, fontWeight: 700, margin: '2px 0 0' }}>{formatNaira(req.amount)}</p>}
+                        </div>
+                      </div>
+
+                      {/* Target user */}
+                      <div style={{ background: C.bg, borderRadius: 10, padding: 12, marginBottom: 12 }}>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                          <div>
+                            <p style={{ color: C.textMuted, fontSize: 11, margin: '0 0 2px' }}>Target User</p>
+                            <p style={{ color: C.text, fontSize: 14, fontWeight: 600, margin: 0 }}>{req.user_name || `User #${req.target_user_id}`}</p>
+                            <p style={{ color: C.textMuted, fontSize: 12, margin: '2px 0 0' }}>{req.user_email}</p>
+                          </div>
+                          <div style={{ textAlign: 'right' }}>
+                            <p style={{ color: C.textMuted, fontSize: 11, margin: '0 0 2px' }}>Current Balance</p>
+                            <p style={{ color: C.success, fontSize: 14, fontWeight: 700, margin: 0 }}>{formatNaira(req.user_balance)}</p>
+                            <p style={{ color: req.user_status === 'active' ? '#10B981' : '#EF4444', fontSize: 11, margin: '2px 0 0' }}>{req.user_status}</p>
+                          </div>
+                        </div>
+                      </div>
+
+                      {/* Reason */}
+                      <div style={{ marginBottom: 14 }}>
+                        <p style={{ color: C.textMuted, fontSize: 11, margin: '0 0 4px' }}>Reason</p>
+                        <p style={{ color: C.text, fontSize: 14, margin: 0, background: C.bg, padding: 10, borderRadius: 8 }}>{req.reason}</p>
+                      </div>
+
+                      {/* Timestamp */}
+                      <p style={{ color: C.textMuted, fontSize: 11, margin: '0 0 12px' }}>
+                        Submitted: {new Date(req.created_at).toLocaleString()}
+                        {req.reviewed_at && ` • Reviewed: ${new Date(req.reviewed_at).toLocaleString()}`}
+                      </p>
+
+                      {/* Action buttons (only for pending) */}
+                      {req.status === 'pending' && (
+                        <div style={{ display: 'flex', gap: 10 }}>
+                          <button onClick={() => approveRequest(req.id)} style={{ flex: 1, padding: 12, borderRadius: 10, background: '#10B981', border: 'none', color: '#fff', fontWeight: 600, cursor: 'pointer', fontSize: 14 }}>✅ Approve & Execute</button>
+                          <button onClick={() => rejectRequest(req.id)} style={{ flex: 1, padding: 12, borderRadius: 10, background: 'rgba(239,68,68,0.15)', border: '1px solid rgba(239,68,68,0.3)', color: '#EF4444', fontWeight: 600, cursor: 'pointer', fontSize: 14 }}>❌ Reject</button>
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
           {/* SETTINGS */}
           {tab === 'settings' && (
             <div>
@@ -1437,6 +1592,7 @@ export default function Admin() {
                     { key: 'betting_enabled', label: '⚽ Betting' },
                     { key: 'dollarcard_enabled', label: '💳 Dollar Card' },
                     { key: 'sms_enabled', label: '📱 Virtual Numbers' },
+                    { key: 'sms_pro_enabled', label: '⚡ Numbers Pro' },
                   ].map(service => (
                     <div key={service.key} onClick={() => toggleService(service.key)} style={{ background: systemStatus[service.key] !== false ? 'rgba(16,185,129,0.1)' : 'rgba(239,68,68,0.1)', border: `1px solid ${systemStatus[service.key] !== false ? 'rgba(16,185,129,0.3)' : 'rgba(239,68,68,0.3)'}`, borderRadius: 10, padding: 14, cursor: 'pointer', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                       <span style={{ color: C.text, fontSize: 13, fontWeight: 500 }}>{service.label}</span>
@@ -1649,6 +1805,50 @@ export default function Admin() {
                   </div>
                   <p style={{ color: C.textMuted, fontSize: 11, marginTop: 10, marginBottom: 0 }}>
                     💡 Example: If SMSPool charges $1, you charge ${((1 * (1 + (systemStatus.sms_markup_percent || 30) / 100))).toFixed(2)} ({systemStatus.sms_markup_percent || 30}% profit)
+                  </p>
+                </div>
+              </div>
+
+              {/* SMS PRO (5sim) SETTINGS */}
+              <div style={{ background: C.bgCard, border: `1px solid ${C.border}`, borderRadius: 12, padding: 20, marginBottom: 20 }}>
+                <h3 style={{ color: C.text, fontSize: 16, fontWeight: 600, marginBottom: 16 }}>⚡ Virtual Numbers Pro (5sim)</h3>
+                
+                {/* Master Toggle */}
+                <div style={{ background: systemStatus.sms_pro_enabled !== false ? 'rgba(245,158,11,0.1)' : 'rgba(239,68,68,0.1)', border: `1px solid ${systemStatus.sms_pro_enabled !== false ? 'rgba(245,158,11,0.3)' : 'rgba(239,68,68,0.3)'}`, borderRadius: 12, padding: 16, marginBottom: 16 }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
+                    <div>
+                      <p style={{ color: C.text, fontWeight: 600, margin: 0 }}>⚡ Numbers Pro Service</p>
+                      <p style={{ color: C.textMuted, fontSize: 12, margin: '4px 0 0' }}>Premium SMS verification via 5sim.net (~90%+ success rate)</p>
+                    </div>
+                    <div onClick={() => toggleService('sms_pro_enabled')} style={{ width: 50, height: 28, borderRadius: 14, background: systemStatus.sms_pro_enabled !== false ? '#F59E0B' : '#6b7280', padding: 3, cursor: 'pointer' }}>
+                      <div style={{ width: 22, height: 22, borderRadius: 11, background: '#fff', transform: systemStatus.sms_pro_enabled !== false ? 'translateX(22px)' : 'translateX(0)', transition: 'all 0.2s' }} />
+                    </div>
+                  </div>
+                  {systemStatus.sms_pro_enabled !== false ? (
+                    <p style={{ color: '#F59E0B', fontSize: 12, fontWeight: 600, margin: 0 }}>✅ Numbers Pro ACTIVE - Premium numbers available</p>
+                  ) : (
+                    <p style={{ color: '#ef4444', fontSize: 12, fontWeight: 600, margin: 0 }}>❌ Numbers Pro DISABLED - Feature hidden from users</p>
+                  )}
+                </div>
+
+                {/* Pro Markup */}
+                <div style={{ background: 'rgba(245,158,11,0.1)', border: '1px solid rgba(245,158,11,0.3)', borderRadius: 12, padding: 16, marginBottom: 16 }}>
+                  <p style={{ color: '#F59E0B', fontWeight: 600, margin: '0 0 12px' }}>💰 Pro Profit Markup</p>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+                    <div style={{ flex: 1 }}>
+                      <label style={{ display: 'block', color: C.textMuted, fontSize: 11, marginBottom: 6 }}>Markup Percentage (%)</label>
+                      <input 
+                        type="number" 
+                        step="1"
+                        value={systemStatus.sms_pro_markup_percent || 40} 
+                        onChange={e => setSystemStatus({ ...systemStatus, sms_pro_markup_percent: parseInt(e.target.value) || 40 })}
+                        onBlur={() => toggleService('sms_pro_markup_percent', systemStatus.sms_pro_markup_percent)}
+                        style={{ width: '100%', padding: 12, borderRadius: 8, background: C.bg, border: `1px solid ${C.border}`, color: C.text, fontSize: 14, fontWeight: 600, boxSizing: 'border-box' }} 
+                      />
+                    </div>
+                  </div>
+                  <p style={{ color: C.textMuted, fontSize: 11, marginTop: 10, marginBottom: 0 }}>
+                    💡 Formula: 5sim USD price × (1 + {systemStatus.sms_pro_markup_percent || 40}%) × ₦{systemStatus.exchange_rate_ngn_usd || 1600}/USD. Example: $0.09 × 1.{systemStatus.sms_pro_markup_percent || 40} × ₦{systemStatus.exchange_rate_ngn_usd || 1600} = ₦{Math.ceil(0.09 * (1 + (systemStatus.sms_pro_markup_percent || 40) / 100) * (systemStatus.exchange_rate_ngn_usd || 1600))}
                   </p>
                 </div>
               </div>
