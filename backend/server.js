@@ -27,9 +27,12 @@ const OPENAI_API_KEY = process.env.OPENAI_API_KEY;
 const VTU_TOKEN = process.env.VTU_TOKEN;
 const FRONTEND_URL = process.env.FRONTEND_URL || 'http://localhost:5173';
 const SMSPOOL_API_KEY = process.env.SMSPOOL_API_KEY || '';
+const FIVESIM_API_KEY = process.env.FIVESIM_API_KEY || '';
+const STAFF_PORTAL_PASSWORD = process.env.STAFF_PORTAL_PASSWORD || '';
 
-// Debug: Check if API key is loaded
+// Debug: Check if API keys are loaded
 console.log('[CONFIG] SMSPOOL_API_KEY loaded:', SMSPOOL_API_KEY ? `${SMSPOOL_API_KEY.substring(0, 6)}...` : 'NOT SET');
+console.log('[CONFIG] FIVESIM_API_KEY loaded:', FIVESIM_API_KEY ? `${FIVESIM_API_KEY.substring(0, 6)}...` : 'NOT SET');
 
 // ===========================================
 // RATE LIMITING CONFIGURATION
@@ -460,6 +463,29 @@ async function initDB() {
   }
 }
 
+// Add provider column for 5sim support
+pool.query(`ALTER TABLE sms_orders ADD COLUMN IF NOT EXISTS provider VARCHAR(20) DEFAULT 'smspool'`)
+  .then(() => console.log('✅ sms_orders.provider column verified'))
+  .catch(() => {});
+
+// Create staff table for Staff Portal
+pool.query(`
+  CREATE TABLE IF NOT EXISTS staff (
+    id SERIAL PRIMARY KEY,
+    staff_id VARCHAR(12) UNIQUE NOT NULL,
+    full_name VARCHAR(200) NOT NULL,
+    role VARCHAR(100) NOT NULL,
+    email VARCHAR(255),
+    phone VARCHAR(30),
+    department VARCHAR(100),
+    photo_url TEXT,
+    date_employed DATE DEFAULT CURRENT_DATE,
+    status VARCHAR(20) DEFAULT 'active',
+    created_at TIMESTAMP DEFAULT NOW(),
+    updated_at TIMESTAMP DEFAULT NOW()
+  )
+`).then(() => console.log('✅ Staff table verified')).catch(() => {});
+
 // ===========================================
 // HELPERS
 // ===========================================
@@ -781,11 +807,14 @@ const getSystemStatus = async () => {
       exchange_rate_ngn_usd: 1600,
       // SMS Virtual Numbers Settings
       sms_enabled: true,
-      sms_markup_percent: 30
+      sms_markup_percent: 30,
+      // SMS Pro (5sim) Settings
+      sms_pro_enabled: true,
+      sms_pro_markup_percent: 40
     };
     return { ...defaults, ...(r.rows[0]?.value || {}) };
   } catch (e) {
-    return { maintenance_mode: false, payment_enabled: true, education_enabled: true, giftcards_enabled: true, betting_enabled: true, welcome_bonus_enabled: false, welcome_bonus_amount: 0, funding_bonus_enabled: false, funding_bonus_percent: 0, first_deposit_bonus_enabled: false, first_deposit_minimum: 300, first_deposit_bonus_amount: 100, ip_restriction_enabled: true, fingerprint_restriction_enabled: true, dollarcard_enabled: true, card_requires_kyc: true, card_funding_min: 500, card_funding_max: 500000, card_creation_fee: 0, card_funding_fee_percent: 0, exchange_rate_ngn_usd: 1600, sms_enabled: true, sms_markup_percent: 30 };
+    return { maintenance_mode: false, payment_enabled: true, education_enabled: true, giftcards_enabled: true, betting_enabled: true, welcome_bonus_enabled: false, welcome_bonus_amount: 0, funding_bonus_enabled: false, funding_bonus_percent: 0, first_deposit_bonus_enabled: false, first_deposit_minimum: 300, first_deposit_bonus_amount: 100, ip_restriction_enabled: true, fingerprint_restriction_enabled: true, dollarcard_enabled: true, card_requires_kyc: true, card_funding_min: 500, card_funding_max: 500000, card_creation_fee: 0, card_funding_fee_percent: 0, exchange_rate_ngn_usd: 1600, sms_enabled: true, sms_markup_percent: 30, sms_pro_enabled: true, sms_pro_markup_percent: 40 };
   }
 };
 
@@ -6368,6 +6397,243 @@ app.get('/api/admin/sms/orders', adminAuth, async (req, res) => {
   }
 });
 
+// ===========================================
+// 5SIM VIRTUAL NUMBERS PRO ENDPOINTS
+// ===========================================
+
+const FIVESIM_BASE = 'https://5sim.net';
+
+// 5sim API helper (authenticated)
+const fivesimRequest = async (endpoint) => {
+  const response = await axios.get(`${FIVESIM_BASE}${endpoint}`, {
+    headers: {
+      'Authorization': `Bearer ${FIVESIM_API_KEY}`,
+      'Accept': 'application/json',
+    },
+    timeout: 15000,
+  });
+  return response.data;
+};
+
+// 5sim guest API (no auth needed)
+const fivesimGuestRequest = async (endpoint) => {
+  const response = await axios.get(`${FIVESIM_BASE}${endpoint}`, {
+    headers: { 'Accept': 'application/json' },
+    timeout: 15000,
+  });
+  return response.data;
+};
+
+// Map 5sim errors to user-friendly messages
+const fivesimFriendlyErrors = {
+  'no free phones': 'No numbers available right now. Try another country.',
+  'not enough user balance': 'Service temporarily unavailable. Please try again later.',
+  'not enough rating': 'Service temporarily unavailable. Please try again later.',
+  'bad country': 'Invalid country selected. Please try another.',
+  'bad operator': 'Invalid operator. Please try another country.',
+  'no product': 'This service is not available. Please try a different one.',
+  'server offline': 'Provider is temporarily offline. Please try again later.',
+  'order not found': 'Order not found. It may have expired.',
+  'order expired': 'This order has expired.',
+  'order has sms': 'Cannot cancel - SMS already received.',
+};
+
+const getFivesimFriendlyError = (errorMsg) => {
+  if (!errorMsg) return 'Something went wrong. Please try again.';
+  const lowerMsg = (typeof errorMsg === 'string' ? errorMsg : JSON.stringify(errorMsg)).toLowerCase();
+  for (const [key, friendlyMsg] of Object.entries(fivesimFriendlyErrors)) {
+    if (lowerMsg.includes(key)) return friendlyMsg;
+  }
+  console.log('[SMS-PRO] Unmapped error:', errorMsg);
+  return 'Unable to complete request. Please try a different service or country.';
+};
+
+// Calculate NGN price from 5sim price (API returns USD)
+const calculateProPrice = (priceUsd, settings) => {
+  const markup = parseFloat(settings.sms_pro_markup_percent) || 40;
+  const usdToNgn = parseFloat(settings.exchange_rate_ngn_usd) || 1600;
+  const priceWithMarkup = priceUsd * (1 + markup / 100);
+  const priceNgn = Math.ceil(priceWithMarkup * usdToNgn);
+  const costNgn = Math.ceil(priceUsd * usdToNgn);
+  const profit = priceNgn - costNgn;
+  return { priceNgn, priceUsd: parseFloat(priceUsd.toFixed(4)), costNgn, profit };
+};
+
+const POPULAR_PRO_SERVICES = ['whatsapp', 'telegram', 'google', 'facebook', 'twitter', 'instagram', 'discord', 'tiktok', 'amazon', 'microsoft', 'apple', 'netflix', 'snapchat', 'uber', 'paypal', 'linkedin', 'yahoo', 'spotify', 'airbnb', 'coinbase'];
+const POPULAR_PRO_COUNTRIES = ['nigeria', 'usa', 'england', 'india', 'brazil', 'russia', 'indonesia', 'philippines', 'mexico', 'germany', 'france', 'netherlands', 'canada', 'australia', 'spain'];
+
+// Get SMS Pro settings
+app.get('/api/sms-pro/settings', auth, async (req, res) => {
+  try {
+    const settings = await getSystemStatus();
+    res.json({ sms_pro_enabled: settings.sms_pro_enabled !== false, sms_pro_markup_percent: parseFloat(settings.sms_pro_markup_percent) || 40 });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+// Get countries from 5sim
+app.get('/api/sms-pro/countries', auth, async (req, res) => {
+  try {
+    const settings = await getSystemStatus();
+    if (settings.sms_pro_enabled === false) return res.status(503).json({ error: 'Virtual Numbers Pro is currently disabled' });
+    let data;
+    try { data = await fivesimGuestRequest('/v1/guest/countries'); }
+    catch (apiErr) { console.error('[SMS-PRO] Countries fetch failed:', apiErr.message); return res.status(500).json({ error: 'Unable to load countries. Please try again.' }); }
+    const countries = Object.entries(data).map(([key, value]) => ({ id: key, name: value.text_en || key.charAt(0).toUpperCase() + key.slice(1), iso: value.iso ? Object.keys(value.iso)[0] : '', prefix: value.prefix ? Object.keys(value.prefix)[0] : '' }));
+    countries.sort((a, b) => { const aIdx = POPULAR_PRO_COUNTRIES.indexOf(a.id); const bIdx = POPULAR_PRO_COUNTRIES.indexOf(b.id); if (aIdx >= 0 && bIdx >= 0) return aIdx - bIdx; if (aIdx >= 0) return -1; if (bIdx >= 0) return 1; return a.name.localeCompare(b.name); });
+    res.json({ countries });
+  } catch (e) { console.error('SMS-PRO countries error:', e.message); res.status(500).json({ error: 'Unable to load countries. Please try again.' }); }
+});
+
+// Get services for a country from 5sim
+app.get('/api/sms-pro/services/:country', auth, async (req, res) => {
+  try {
+    const settings = await getSystemStatus();
+    if (settings.sms_pro_enabled === false) return res.status(503).json({ error: 'Virtual Numbers Pro is currently disabled' });
+    const { country } = req.params;
+    let data;
+    try { data = await fivesimGuestRequest(`/v1/guest/products/${country}/any`); }
+    catch (apiErr) { console.error('[SMS-PRO] Services fetch failed:', apiErr.message); return res.status(500).json({ error: 'Unable to load services. Please try again.' }); }
+    const services = Object.entries(data).filter(([, info]) => info.Category === 'activation' && (info.Qty || 0) > 0).map(([name, info]) => ({ id: name, name: name.charAt(0).toUpperCase() + name.slice(1), quantity: info.Qty || 0, price_rub: info.Price || 0 }));
+    services.sort((a, b) => { const aIdx = POPULAR_PRO_SERVICES.indexOf(a.id); const bIdx = POPULAR_PRO_SERVICES.indexOf(b.id); if (aIdx >= 0 && bIdx >= 0) return aIdx - bIdx; if (aIdx >= 0) return -1; if (bIdx >= 0) return 1; return a.name.localeCompare(b.name); });
+    res.json({ services });
+  } catch (e) { console.error('SMS-PRO services error:', e.message); res.status(500).json({ error: 'Unable to load services. Please try again.' }); }
+});
+
+// Get price for service+country combo from 5sim
+app.post('/api/sms-pro/price', auth, async (req, res) => {
+  try {
+    const { service, country } = req.body;
+    if (!service || !country) return res.status(400).json({ error: 'Service and country are required' });
+    const settings = await getSystemStatus();
+    if (settings.sms_pro_enabled === false) return res.status(503).json({ error: 'Virtual Numbers Pro is currently disabled' });
+    let data;
+    try { data = await fivesimGuestRequest(`/v1/guest/prices?country=${country}&product=${service}`); }
+    catch (apiErr) { console.error('[SMS-PRO] Price fetch failed:', apiErr.message); return res.status(400).json({ error: 'Unable to get price. Please try again.' }); }
+    const countryData = data[country];
+    if (!countryData || !countryData[service]) return res.status(404).json({ error: 'This combination is not available. Try another country.' });
+    const operators = countryData[service];
+    let cheapestPrice = Infinity; let totalStock = 0; let bestRate = 0;
+    for (const [, info] of Object.entries(operators)) { totalStock += info.count || 0; if (info.count > 0 && info.cost < cheapestPrice) { cheapestPrice = info.cost; bestRate = info.rate || 0; } }
+    if (cheapestPrice === Infinity) return res.status(404).json({ error: 'No numbers available for this combination. Try another country.' });
+    const { priceNgn, priceUsd } = calculateProPrice(cheapestPrice, settings);
+    res.json({ price_rub: cheapestPrice, price_usd: priceUsd, price_ngn: priceNgn, success_rate: bestRate > 0 ? bestRate.toFixed(1) : null, stock: totalStock });
+  } catch (e) { console.error('SMS-PRO price error:', e.message); res.status(500).json({ error: 'Unable to get price. Please try again.' }); }
+});
+
+// Order a virtual number from 5sim
+app.post('/api/sms-pro/order', auth, transactionLimiter, async (req, res) => {
+  try {
+    const { service, country, service_name, country_name } = req.body;
+    if (!service || !country) return res.status(400).json({ error: 'Service and country are required' });
+    const settings = await getSystemStatus();
+    if (settings.sms_pro_enabled === false) return res.status(503).json({ error: 'Virtual Numbers Pro is currently disabled' });
+    // Get price
+    let priceData;
+    try { priceData = await fivesimGuestRequest(`/v1/guest/prices?country=${country}&product=${service}`); }
+    catch (apiErr) { return res.status(400).json({ error: 'Unable to verify price. Please try again.' }); }
+    const countryPrices = priceData[country];
+    if (!countryPrices || !countryPrices[service]) return res.status(404).json({ error: 'Service not available for this country' });
+    let cheapestPrice = Infinity;
+    for (const [, info] of Object.entries(countryPrices[service])) { if (info.count > 0 && info.cost < cheapestPrice) cheapestPrice = info.cost; }
+    if (cheapestPrice === Infinity) return res.status(404).json({ error: 'No numbers available right now. Try another country.' });
+    const { priceNgn, priceUsd, profit } = calculateProPrice(cheapestPrice, settings);
+    // Check balance
+    if (parseFloat(req.user.balance) < priceNgn) return res.status(400).json({ error: 'Insufficient balance', required: priceNgn, balance: req.user.balance });
+    // Buy from 5sim
+    let orderData;
+    try { orderData = await fivesimRequest(`/v1/user/buy/activation/${country}/any/${service}`); }
+    catch (orderErr) { const rawError = orderErr.response?.data || orderErr.message; console.error('[SMS-PRO] 5sim order failed:', rawError); return res.status(400).json({ error: getFivesimFriendlyError(rawError) }); }
+    if (!orderData.id) { console.error('[SMS-PRO] 5sim missing order id:', orderData); return res.status(400).json({ error: 'Failed to get number. Please try again.' }); }
+    // Deduct balance
+    await pool.query('UPDATE users SET balance = balance - $1 WHERE id = $2', [priceNgn, req.user.id]);
+    const orderId = `5sim_${orderData.id}`;
+    // Save order
+    await pool.query(`INSERT INTO sms_orders (user_id, order_id, service_name, country_name, phone_number, cost_usd, cost_ngn, profit, status, provider) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'pending', 'fivesim')`, [req.user.id, orderId, service_name || service, country_name || country, orderData.phone, priceUsd, priceNgn, profit]);
+    // Log transaction
+    await pool.query(`INSERT INTO transactions (user_id, type, category, amount, status, reference, description, balance_before, balance_after, profit) VALUES ($1, 'debit', 'sms-pro', $2, 'success', $3, $4, $5, $6, $7)`, [req.user.id, priceNgn, `SMSPRO-${orderId}`, `Virtual Number Pro: ${service_name || service} - ${country_name || country}`, req.user.balance, parseFloat(req.user.balance) - priceNgn, profit]);
+    console.log(`[SMS-PRO] User ${req.user.id} ordered ${service_name || service} number for ${country_name || country}: ${orderData.phone}`);
+    res.json({ success: true, order_id: orderId, fivesim_id: orderData.id, phone_number: orderData.phone, expires_in: 900, cost_ngn: priceNgn });
+  } catch (e) { console.error('SMS-PRO order error:', e.message, e.response?.data); res.status(500).json({ error: e.response?.data?.message || e.message || 'Failed to order number' }); }
+});
+
+// Check SMS status from 5sim
+app.get('/api/sms-pro/check/:orderId', auth, async (req, res) => {
+  try {
+    const { orderId } = req.params;
+    const fivesimId = orderId.replace('5sim_', '');
+    const orderResult = await pool.query('SELECT * FROM sms_orders WHERE order_id = $1 AND user_id = $2', [orderId, req.user.id]);
+    if (orderResult.rows.length === 0) return res.status(404).json({ error: 'Order not found' });
+    const localOrder = orderResult.rows[0];
+    let data;
+    try { data = await fivesimRequest(`/v1/user/check/${fivesimId}`); }
+    catch (checkErr) { return res.json({ status: localOrder.status, sms: localOrder.sms_code, phone_number: localOrder.phone_number, time_left: null }); }
+    console.log(`[SMS-PRO CHECK] Order ${orderId}: status=${data.status}, sms=${data.sms?.length || 0} messages`);
+    let smsCode = null;
+    if (data.sms && data.sms.length > 0) { const latestSms = data.sms[data.sms.length - 1]; smsCode = latestSms.code || latestSms.text || null; }
+    if (smsCode) {
+      console.log(`[SMS-PRO] ✅ Code received for ${orderId}: ${smsCode}`);
+      await pool.query('UPDATE sms_orders SET sms_code = $1, status = $2, updated_at = NOW() WHERE order_id = $3', [smsCode, 'completed', orderId]);
+      try { await fivesimRequest(`/v1/user/finish/${fivesimId}`); } catch (e) {}
+    }
+    if (['TIMEOUT', 'CANCELED', 'BANNED'].includes(data.status) && !smsCode) {
+      const newStatus = data.status === 'TIMEOUT' ? 'expired' : data.status === 'CANCELED' ? 'cancelled' : 'failed';
+      await pool.query('UPDATE sms_orders SET status = $1, updated_at = NOW() WHERE order_id = $2', [newStatus, orderId]);
+    }
+    let timeLeft = null;
+    if (data.expires) { timeLeft = Math.max(0, Math.floor((new Date(data.expires).getTime() - Date.now()) / 1000)); }
+    res.json({ status: smsCode ? 'completed' : (data.status === 'TIMEOUT' ? 'expired' : data.status === 'CANCELED' ? 'cancelled' : data.status?.toLowerCase() || localOrder.status), sms: smsCode || localOrder.sms_code, phone_number: data.phone || localOrder.phone_number, time_left: timeLeft, expiry: data.expires });
+  } catch (e) { console.error('SMS-PRO check error:', e.message); res.status(500).json({ error: 'Failed to check SMS status' }); }
+});
+
+// Cancel 5sim order and refund
+app.post('/api/sms-pro/cancel/:orderId', auth, async (req, res) => {
+  try {
+    const { orderId } = req.params;
+    const fivesimId = orderId.replace('5sim_', '');
+    const orderResult = await pool.query('SELECT * FROM sms_orders WHERE order_id = $1 AND user_id = $2', [orderId, req.user.id]);
+    if (orderResult.rows.length === 0) return res.status(404).json({ error: 'Order not found' });
+    const localOrder = orderResult.rows[0];
+    if (localOrder.status === 'completed') return res.status(400).json({ error: 'Cannot cancel - code was already received' });
+    if (localOrder.status === 'cancelled') return res.status(400).json({ error: 'Order already cancelled' });
+    try { await fivesimRequest(`/v1/user/cancel/${fivesimId}`); }
+    catch (cancelErr) { const rawError = cancelErr.response?.data || cancelErr.message; console.error('[SMS-PRO] Cancel API error:', rawError); if (typeof rawError === 'string' && rawError.toLowerCase().includes('order has sms')) return res.status(400).json({ error: 'Cannot cancel - SMS was already received' }); }
+    // Refund
+    await pool.query('UPDATE users SET balance = balance + $1 WHERE id = $2', [localOrder.cost_ngn, req.user.id]);
+    await pool.query('UPDATE sms_orders SET status = $1, updated_at = NOW() WHERE order_id = $2', ['cancelled', orderId]);
+    const userResult = await pool.query('SELECT balance FROM users WHERE id = $1', [req.user.id]);
+    await pool.query(`INSERT INTO transactions (user_id, type, category, amount, status, reference, description, balance_before, balance_after) VALUES ($1, 'credit', 'refund', $2, 'success', $3, $4, $5, $6)`, [req.user.id, localOrder.cost_ngn, `SMSPRO-REFUND-${orderId}`, `Refund: Virtual Number Pro cancelled`, parseFloat(userResult.rows[0].balance) - localOrder.cost_ngn, userResult.rows[0].balance]);
+    console.log(`[SMS-PRO] User ${req.user.id} cancelled order ${orderId}, refunded ₦${localOrder.cost_ngn}`);
+    res.json({ success: true, refunded: localOrder.cost_ngn });
+  } catch (e) { console.error('SMS-PRO cancel error:', e.message); res.status(500).json({ error: 'Unable to cancel order. Please try again.' }); }
+});
+
+// Get active Pro orders
+app.get('/api/sms-pro/active', auth, async (req, res) => {
+  try {
+    const result = await pool.query(`SELECT * FROM sms_orders WHERE user_id = $1 AND status = 'pending' AND provider = 'fivesim' ORDER BY created_at DESC`, [req.user.id]);
+    res.json({ orders: result.rows });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+// Get Pro order history
+app.get('/api/sms-pro/history', auth, async (req, res) => {
+  try {
+    const result = await pool.query(`SELECT * FROM sms_orders WHERE user_id = $1 AND provider = 'fivesim' ORDER BY created_at DESC LIMIT 50`, [req.user.id]);
+    res.json({ orders: result.rows });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+// Admin: Get all Pro orders
+app.get('/api/admin/sms-pro/orders', adminAuth, async (req, res) => {
+  try {
+    const result = await pool.query(`SELECT o.*, u.email, CONCAT(u.first_name, ' ', u.last_name) as user_name FROM sms_orders o JOIN users u ON o.user_id = u.id WHERE o.provider = 'fivesim' ORDER BY o.created_at DESC LIMIT 100`);
+    const stats = { total: result.rows.length, completed: result.rows.filter(o => o.status === 'completed').length, pending: result.rows.filter(o => o.status === 'pending').length, cancelled: result.rows.filter(o => o.status === 'cancelled').length, totalRevenue: result.rows.reduce((sum, o) => sum + parseFloat(o.cost_ngn || 0), 0), totalProfit: result.rows.reduce((sum, o) => sum + parseFloat(o.profit || 0), 0) };
+    res.json({ orders: result.rows, stats });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+console.log('   SMS Pro (5sim): ✅');
+
 // Admin cards management endpoints
 app.get('/api/admin/cards', adminAuth, async (req, res) => {
   try {
@@ -7323,6 +7589,156 @@ app.get('/api/subadmin/support/unread', subAdminAuth, async (req, res) => {
 });
 
 // ===========================================
+// SUB-ADMIN ACTION REQUESTS
+// ===========================================
+
+// Create action_requests table
+pool.query(`
+  CREATE TABLE IF NOT EXISTS subadmin_action_requests (
+    id SERIAL PRIMARY KEY,
+    action_type VARCHAR(20) NOT NULL,
+    target_user_id INTEGER NOT NULL,
+    amount DECIMAL(12,2) DEFAULT 0,
+    reason TEXT NOT NULL,
+    status VARCHAR(20) DEFAULT 'pending',
+    reviewed_at TIMESTAMP,
+    reviewed_by VARCHAR(50),
+    created_at TIMESTAMP DEFAULT NOW()
+  )
+`).then(() => console.log('✅ subadmin_action_requests table verified')).catch(() => {});
+
+// SubAdmin: Submit action request
+app.post('/api/subadmin/request-action', subAdminAuth, async (req, res) => {
+  try {
+    const { action_type, target_user_id, amount, reason } = req.body;
+    if (!action_type || !target_user_id || !reason) return res.status(400).json({ error: 'Missing required fields' });
+    if (!['credit', 'debit', 'suspend', 'activate', 'delete'].includes(action_type)) return res.status(400).json({ error: 'Invalid action type' });
+    
+    const result = await pool.query(
+      `INSERT INTO subadmin_action_requests (action_type, target_user_id, amount, reason) VALUES ($1, $2, $3, $4) RETURNING *`,
+      [action_type, target_user_id, amount || 0, reason]
+    );
+    console.log(`[SUBADMIN] Action request: ${action_type} for user ${target_user_id} - ${reason}`);
+    res.json({ success: true, request: result.rows[0] });
+  } catch (e) {
+    console.error('SubAdmin request-action error:', e.message);
+    res.status(500).json({ error: 'Failed to submit request' });
+  }
+});
+
+// SubAdmin: Get my requests
+app.get('/api/subadmin/my-requests', subAdminAuth, async (req, res) => {
+  try {
+    const result = await pool.query(`
+      SELECT r.*, CONCAT(u.first_name, ' ', u.last_name) as user_name, u.email as user_email
+      FROM subadmin_action_requests r
+      LEFT JOIN users u ON r.target_user_id = u.id
+      ORDER BY r.created_at DESC
+      LIMIT 100
+    `);
+    res.json({ requests: result.rows });
+  } catch (e) {
+    console.error('SubAdmin my-requests error:', e.message);
+    res.status(500).json({ error: 'Failed to load requests' });
+  }
+});
+
+// Admin: Get all pending action requests
+app.get('/api/admin/action-requests', adminAuth, async (req, res) => {
+  try {
+    const status = req.query.status || 'all';
+    let query = `
+      SELECT r.*, CONCAT(u.first_name, ' ', u.last_name) as user_name, u.email as user_email, u.balance as user_balance, u.status as user_status
+      FROM subadmin_action_requests r
+      LEFT JOIN users u ON r.target_user_id = u.id
+    `;
+    if (status !== 'all') query += ` WHERE r.status = '${status}'`;
+    query += ` ORDER BY r.created_at DESC LIMIT 200`;
+    
+    const result = await pool.query(query);
+    const pendingCount = result.rows.filter(r => r.status === 'pending').length;
+    res.json({ requests: result.rows, pending_count: pendingCount });
+  } catch (e) {
+    console.error('Admin action-requests error:', e.message);
+    res.status(500).json({ error: 'Failed to load requests' });
+  }
+});
+
+// Admin: Approve action request
+app.post('/api/admin/action-requests/:id/approve', adminAuth, async (req, res) => {
+  try {
+    const { id } = req.params;
+    const requestResult = await pool.query('SELECT * FROM subadmin_action_requests WHERE id = $1', [id]);
+    if (requestResult.rows.length === 0) return res.status(404).json({ error: 'Request not found' });
+    const request = requestResult.rows[0];
+    if (request.status !== 'pending') return res.status(400).json({ error: `Request already ${request.status}` });
+
+    // Execute the action
+    const { action_type, target_user_id, amount } = request;
+
+    if (action_type === 'credit') {
+      await pool.query('UPDATE users SET balance = balance + $1 WHERE id = $2', [amount, target_user_id]);
+      const user = await pool.query('SELECT balance FROM users WHERE id = $1', [target_user_id]);
+      await pool.query(
+        `INSERT INTO transactions (user_id, type, category, amount, status, reference, description, balance_before, balance_after)
+         VALUES ($1, 'credit', 'admin', $2, 'success', $3, $4, $5, $6)`,
+        [target_user_id, amount, `SUBADMIN-CREDIT-${id}`, `Admin credit (via support): ${request.reason}`, parseFloat(user.rows[0].balance) - amount, user.rows[0].balance]
+      );
+    } else if (action_type === 'debit') {
+      await pool.query('UPDATE users SET balance = balance - $1 WHERE id = $2', [amount, target_user_id]);
+      const user = await pool.query('SELECT balance FROM users WHERE id = $1', [target_user_id]);
+      await pool.query(
+        `INSERT INTO transactions (user_id, type, category, amount, status, reference, description, balance_before, balance_after)
+         VALUES ($1, 'debit', 'admin', $2, 'success', $3, $4, $5, $6)`,
+        [target_user_id, amount, `SUBADMIN-DEBIT-${id}`, `Admin debit (via support): ${request.reason}`, parseFloat(user.rows[0].balance) + amount, user.rows[0].balance]
+      );
+    } else if (action_type === 'suspend') {
+      await pool.query("UPDATE users SET status = 'blocked' WHERE id = $1", [target_user_id]);
+    } else if (action_type === 'activate') {
+      await pool.query("UPDATE users SET status = 'active' WHERE id = $1", [target_user_id]);
+    } else if (action_type === 'delete') {
+      await pool.query('DELETE FROM transactions WHERE user_id = $1', [target_user_id]);
+      await pool.query('DELETE FROM users WHERE id = $1', [target_user_id]);
+    }
+
+    // Mark request as approved
+    await pool.query(
+      "UPDATE subadmin_action_requests SET status = 'approved', reviewed_at = NOW(), reviewed_by = 'admin' WHERE id = $1",
+      [id]
+    );
+
+    console.log(`[ADMIN] Approved subadmin request #${id}: ${action_type} for user ${target_user_id}`);
+    res.json({ success: true });
+  } catch (e) {
+    console.error('Admin approve error:', e.message);
+    res.status(500).json({ error: 'Failed to approve request' });
+  }
+});
+
+// Admin: Reject action request
+app.post('/api/admin/action-requests/:id/reject', adminAuth, async (req, res) => {
+  try {
+    const { id } = req.params;
+    const requestResult = await pool.query('SELECT * FROM subadmin_action_requests WHERE id = $1', [id]);
+    if (requestResult.rows.length === 0) return res.status(404).json({ error: 'Request not found' });
+    if (requestResult.rows[0].status !== 'pending') return res.status(400).json({ error: `Request already ${requestResult.rows[0].status}` });
+
+    await pool.query(
+      "UPDATE subadmin_action_requests SET status = 'rejected', reviewed_at = NOW(), reviewed_by = 'admin' WHERE id = $1",
+      [id]
+    );
+
+    console.log(`[ADMIN] Rejected subadmin request #${id}`);
+    res.json({ success: true });
+  } catch (e) {
+    console.error('Admin reject error:', e.message);
+    res.status(500).json({ error: 'Failed to reject request' });
+  }
+});
+
+console.log('   SubAdmin Actions: ✅');
+
+// ===========================================
 // START
 // ===========================================
 console.log(`\n📊 Configuration:`);
@@ -8125,6 +8541,165 @@ Reply as their JAMB prep teacher. Be helpful, direct, use Nigerian English natur
 });
 
 console.log(`   JAMB CBT: ✅ (${Object.keys(CBT_SUBJECTS).length} subjects, ${Object.values(CBT_QUESTIONS).reduce((a, b) => a + b.length, 0)} questions)`);
+
+
+// ===========================================
+// STAFF PORTAL ENDPOINTS
+// ===========================================
+
+// Staff portal auth middleware
+const staffAuth = (req, res, next) => {
+  const key = req.headers['x-staff-portal-password'];
+  if (!STAFF_PORTAL_PASSWORD) return res.status(500).json({ error: 'Staff portal not configured' });
+  if (!key || key !== STAFF_PORTAL_PASSWORD) return res.status(401).json({ error: 'Unauthorized' });
+  next();
+};
+
+// Generate unique staff ID: OT-XXXX-XXXX
+const generateStaffId = () => {
+  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; // No 0,O,1,I to avoid confusion
+  const segment = () => Array.from({ length: 4 }, () => chars[Math.floor(Math.random() * chars.length)]).join('');
+  return `OT-${segment()}-${segment()}`;
+};
+
+// GET all staff (portal)
+app.get('/api/staff-portal/staff', staffAuth, async (req, res) => {
+  try {
+    const result = await pool.query('SELECT * FROM staff ORDER BY created_at DESC');
+    res.json({ staff: result.rows });
+  } catch (e) {
+    console.error('Staff fetch error:', e.message);
+    res.status(500).json({ error: 'Failed to load staff' });
+  }
+});
+
+// POST create staff (portal)
+app.post('/api/staff-portal/staff', staffAuth, async (req, res) => {
+  try {
+    const { full_name, role, email, phone, department, photo_url, date_employed } = req.body;
+    if (!full_name || !role) return res.status(400).json({ error: 'Name and role are required' });
+
+    // Generate unique staff ID
+    let staffId;
+    let attempts = 0;
+    while (attempts < 10) {
+      staffId = generateStaffId();
+      const existing = await pool.query('SELECT id FROM staff WHERE staff_id = $1', [staffId]);
+      if (existing.rows.length === 0) break;
+      attempts++;
+    }
+
+    const result = await pool.query(
+      `INSERT INTO staff (staff_id, full_name, role, email, phone, department, photo_url, date_employed)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING *`,
+      [staffId, full_name, role, email || null, phone || null, department || null, photo_url || null, date_employed || new Date()]
+    );
+
+    console.log(`[STAFF] Created: ${staffId} - ${full_name} (${role})`);
+    res.json({ success: true, staff: result.rows[0] });
+  } catch (e) {
+    console.error('Staff create error:', e.message);
+    res.status(500).json({ error: 'Failed to add staff' });
+  }
+});
+
+// PUT update staff (portal)
+app.put('/api/staff-portal/staff/:id', staffAuth, async (req, res) => {
+  try {
+    const { id } = req.params;
+    const { full_name, role, email, phone, department, photo_url, date_employed } = req.body;
+    if (!full_name || !role) return res.status(400).json({ error: 'Name and role are required' });
+
+    const result = await pool.query(
+      `UPDATE staff SET full_name=$1, role=$2, email=$3, phone=$4, department=$5, photo_url=$6, date_employed=$7, updated_at=NOW()
+       WHERE id=$8 RETURNING *`,
+      [full_name, role, email || null, phone || null, department || null, photo_url || null, date_employed, id]
+    );
+
+    if (result.rows.length === 0) return res.status(404).json({ error: 'Staff not found' });
+    res.json({ success: true, staff: result.rows[0] });
+  } catch (e) {
+    console.error('Staff update error:', e.message);
+    res.status(500).json({ error: 'Failed to update staff' });
+  }
+});
+
+// PATCH update staff status (portal)
+app.patch('/api/staff-portal/staff/:id/status', staffAuth, async (req, res) => {
+  try {
+    const { id } = req.params;
+    const { status } = req.body;
+    if (!['active', 'suspended', 'fired'].includes(status)) return res.status(400).json({ error: 'Invalid status' });
+
+    const result = await pool.query(
+      'UPDATE staff SET status=$1, updated_at=NOW() WHERE id=$2 RETURNING *',
+      [status, id]
+    );
+
+    if (result.rows.length === 0) return res.status(404).json({ error: 'Staff not found' });
+    console.log(`[STAFF] ${result.rows[0].staff_id} (${result.rows[0].full_name}) → ${status}`);
+    res.json({ success: true, staff: result.rows[0] });
+  } catch (e) {
+    console.error('Staff status error:', e.message);
+    res.status(500).json({ error: 'Failed to update status' });
+  }
+});
+
+// DELETE staff (portal)
+app.delete('/api/staff-portal/staff/:id', staffAuth, async (req, res) => {
+  try {
+    const { id } = req.params;
+    const result = await pool.query('DELETE FROM staff WHERE id=$1 RETURNING staff_id, full_name', [id]);
+    if (result.rows.length === 0) return res.status(404).json({ error: 'Staff not found' });
+    console.log(`[STAFF] Deleted: ${result.rows[0].staff_id} - ${result.rows[0].full_name}`);
+    res.json({ success: true });
+  } catch (e) {
+    console.error('Staff delete error:', e.message);
+    res.status(500).json({ error: 'Failed to delete staff' });
+  }
+});
+
+// PUBLIC: Verify staff by ID (no auth - this is what QR codes point to)
+app.get('/api/staff-verify/:staffId', async (req, res) => {
+  try {
+    const { staffId } = req.params;
+    const result = await pool.query('SELECT * FROM staff WHERE staff_id = $1', [staffId.toUpperCase()]);
+
+    if (result.rows.length === 0) {
+      return res.json({ success: false, error: 'Staff ID not found' });
+    }
+
+    const s = result.rows[0];
+
+    if (s.status === 'fired') {
+      return res.json({ success: false, verified: false, status: 'fired', message: 'This person is no longer employed at OneTap.' });
+    }
+
+    if (s.status === 'suspended') {
+      return res.json({ success: false, verified: false, status: 'suspended', message: 'This employee is currently suspended.' });
+    }
+
+    // Active - return public info (no email/phone for privacy)
+    res.json({
+      success: true,
+      verified: true,
+      staff: {
+        staff_id: s.staff_id,
+        full_name: s.full_name,
+        role: s.role,
+        department: s.department,
+        photo_url: s.photo_url,
+        date_employed: s.date_employed,
+        status: s.status
+      }
+    });
+  } catch (e) {
+    console.error('Staff verify error:', e.message);
+    res.status(500).json({ success: false, error: 'Verification failed. Please try again.' });
+  }
+});
+
+console.log('   Staff Portal: ✅');
 
 
 initDB().then(() => {
