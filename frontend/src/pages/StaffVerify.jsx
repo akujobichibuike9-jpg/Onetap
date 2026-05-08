@@ -21,7 +21,7 @@ export default function StaffVerify() {
     if (!id?.trim()) return;
     setLoading(true);
     try {
-      const res = await fetch(`${API}/api/staff-verify/${id.trim().toUpperCase()}`);
+      const res = await fetch(`${API}/staff-verify/${id.trim().toUpperCase()}`);
       const data = await res.json();
       setResult(data);
     } catch (e) {
