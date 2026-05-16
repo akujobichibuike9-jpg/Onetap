@@ -339,7 +339,7 @@ export default function App() {
           <Route path="/reset-password" element={<Auth />} />
           
           {/* Admin & Support panels */}
-          <Route path="/sapphire/*" element={<Admin />} />
+          <Route path="/admin/*" element={<Admin />} />
           <Route path="/support" element={<SubAdmin />} />
           
           {/* Public pages */}
