@@ -29,18 +29,17 @@ import Numbers from './pages/Numbers';
 import Send from './pages/Send';
 import Notifications from './pages/Notifications';
 import Chat from './pages/Chat';
+import IntlTopup from './pages/Intl';
+import StudyHub from './pages/StudyHub';
 
 // Not redesigned yet: old screens stay reachable until each one is replaced.
 const L = (name) => lazy(() => import(`./legacy/pages/${name}.jsx`));
 const Dashboard = L('Dashboard');
-const KYC = L('KYC');
 const Admin = L('Admin');
 const SubAdmin = L('SubAdmin');
 const Privacy = L('Privacy');
 const Maintenance = L('Maintenance');
-const InternationalTopup = L('InternationalTopup');
 const CBT = L('CBT');
-const StudyHub = L('StudyHub');
 const VirtualNumbersPro = L('VirtualNumbersPro');
 const StaffPortal = L('StaffPortal');
 const StaffVerify = L('StaffVerify');
@@ -93,7 +92,7 @@ export default function App() {
             ))}
             <Route path="/electricity" element={<Private><Power /></Private>} />
             <Route path="/cable" element={<Private><CableTV /></Private>} />
-            <Route path="/kyc" element={<Private><KYC /></Private>} />
+            <Route path="/kyc" element={<Private><Soon name="kyc" /></Private>} />
             <Route path="/fund-wallet" element={<Private><Fund /></Private>} />
             <Route path="/history" element={<Private><History /></Private>} />
             <Route path="/profile" element={<Private><Profile /></Private>} />
@@ -101,7 +100,7 @@ export default function App() {
             <Route path="/education" element={<Private><Exam /></Private>} />
             <Route path="/exam-pins" element={<Private><Exam /></Private>} />
             <Route path="/giftcards" element={<Private><Gift /></Private>} />
-            <Route path="/international" element={<Private><InternationalTopup /></Private>} />
+            <Route path="/international" element={<Private><IntlTopup /></Private>} />
             <Route path="/betting" element={<Private><BettingPage /></Private>} />
             <Route path="/cbt" element={<Private><CBT /></Private>} />
             <Route path="/virtual-numbers" element={<Private><Numbers /></Private>} />
@@ -113,7 +112,7 @@ export default function App() {
             <Route path="/support" element={<SubAdmin />} />
             <Route path="/staff-portal" element={<StaffPortal />} />
             <Route path="/staff-verify" element={<StaffVerify />} />
-            <Route path="/studyhub" element={<StudyHub />} />
+            <Route path="/studyhub" element={<Private><StudyHub /></Private>} />
             <Route path="/virtual-numbers-pro" element={<VirtualNumbersPro />} />
             <Route path="/privacy" element={<Privacy />} />
             <Route path="/maintenance" element={<Maintenance />} />

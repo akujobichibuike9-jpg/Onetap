@@ -3,7 +3,7 @@ import { useParams, Link } from 'react-router-dom';
 import { Screen, TopBar } from '../components/ui';
 import { useLook, shapeStyle } from '../lib/look';
 
-const NAMES = { esim: 'Travel eSIMs', 'dollar-card': 'Dollar card', wallets: 'Wallets', 'send-abroad': 'Send abroad', chat: 'PAY ENGINE', notifications: 'Notifications', send: 'Send money' };
+const NAMES = { esim: 'Travel eSIMs', 'dollar-card': 'Dollar card', wallets: 'Wallets', 'send-abroad': 'Send abroad', chat: 'PAY ENGINE', notifications: 'Notifications', send: 'Send money', kyc: 'Identity verification' };
 
 export default function Soon({ name }) {
   const p = useParams();
