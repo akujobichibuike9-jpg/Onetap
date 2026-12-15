@@ -11,13 +11,15 @@ import Login from './pages/Login';
 import Signup from './pages/Signup';
 import Forgot from './pages/Forgot';
 import Home from './pages/Home';
+import Services from './pages/Services';
+import Buy from './pages/Buy';
+import Paying from './pages/Paying';
+import Receipt from './pages/Receipt';
+import Soon from './pages/Soon';
 
 // Not redesigned yet: old screens stay reachable until each one is replaced.
 const L = (name) => lazy(() => import(`./legacy/pages/${name}.jsx`));
 const Dashboard = L('Dashboard');
-const Services = L('Services');
-const Airtime = L('Airtime');
-const Data = L('Data');
 const Electricity = L('Electricity');
 const Cable = L('Cable');
 const KYC = L('KYC');
@@ -74,9 +76,14 @@ export default function App() {
             <Route path="/dashboard-old" element={<Private><Dashboard /></Private>} />
             <Route path="/dashboard" element={<Navigate to="/home" replace />} />
             <Route path="/services" element={<Private><Services /></Private>} />
-            <Route path="/airtime" element={<Private><Airtime /></Private>} />
-            <Route path="/data" element={<Private><Data /></Private>} />
-            <Route path="/buy" element={<Private><Data /></Private>} />
+            <Route path="/airtime" element={<Private><Buy key="airtime" /></Private>} />
+            <Route path="/data" element={<Private><Buy key="data" /></Private>} />
+            <Route path="/buy" element={<Private><Buy key="buy" /></Private>} />
+            <Route path="/paying" element={<Private><Paying /></Private>} />
+            <Route path="/receipt/:ref" element={<Private><Receipt /></Private>} />
+            {['esim', 'dollar-card', 'wallets', 'send-abroad', 'chat', 'notifications', 'send'].map((n) => (
+              <Route key={n} path={`/${n}`} element={<Private><Soon name={n} /></Private>} />
+            ))}
             <Route path="/electricity" element={<Private><Electricity /></Private>} />
             <Route path="/cable" element={<Private><Cable /></Private>} />
             <Route path="/kyc" element={<Private><KYC /></Private>} />

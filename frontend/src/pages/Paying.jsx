@@ -1,0 +1,105 @@
+// Runs a purchase with a fun wait, then celebrates (or explains) the result.
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { useLocation, useNavigate, Navigate } from 'react-router-dom';
+import { Shapes, Icon, naira } from '../components/ui';
+import { useLook, ink } from '../lib/look';
+import { useUser } from '../lib/user';
+import api, { errMsg } from '../lib/api';
+
+const css = `
+.py{position:fixed;inset:0;display:flex;flex-direction:column}
+.py-glass{position:absolute;inset:0;background:rgba(255,255,255,.55);-webkit-backdrop-filter:blur(30px) saturate(170%);backdrop-filter:blur(30px) saturate(170%)}
+.py-in{position:relative;flex:1;width:100%;max-width:var(--col);margin:0 auto;padding:28px 24px calc(24px + env(safe-area-inset-bottom));display:flex;flex-direction:column}
+@keyframes py-fill{0%{width:6%}100%{width:92%}}
+@keyframes py-c{0%{transform:translate(0,0) rotate(0) scale(0)}12%{transform:translate(calc(var(--dx)*.25),calc(var(--up)*-1)) rotate(calc(var(--sp)*.3)) scale(1)}100%{transform:translate(var(--dx),var(--fall)) rotate(var(--sp)) scale(1);opacity:0}}
+`;
+
+export default function Paying() {
+  const { state } = useLocation();
+  const nav = useNavigate();
+  const look = useLook();
+  const { refreshUser } = useUser();
+  const [phase, setPhase] = useState('sending');
+  const [result, setResult] = useState(null);
+  const [error, setError] = useState('');
+  const started = useRef(false);
+  const key = useMemo(() => `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`, []);
+  const confetti = useMemo(() => Array.from({ length: 48 }, (_, i) => ({ c: look.c[i % 4], w: 7 + Math.random() * 9, round: Math.random() > .5, dx: (Math.random() - .5) * 460, up: 120 + Math.random() * 260, fall: 300 + Math.random() * 400, sp: Math.random() * 900 - 450, t: 1.3 + Math.random() * .6 })), [look.c]);
+
+  useEffect(() => {
+    if (!state?.req || started.current) return; // guard against running a payment twice
+    started.current = true;
+    const t0 = Date.now();
+    const t1 = setTimeout(() => setPhase('confirming'), 900);
+    api.post(state.req.url, { ...state.req.body, idempotencyKey: key })
+      .then(async (r) => { await new Promise((res) => setTimeout(res, Math.max(0, 2200 - (Date.now() - t0)))); setResult(r.data); setPhase('done'); refreshUser(); })
+      .catch(async (e) => { await new Promise((res) => setTimeout(res, Math.max(0, 1400 - (Date.now() - t0)))); setError(errMsg(e, 'The purchase didn’t go through.')); setPhase('failed'); refreshUser(); })
+      .finally(() => clearTimeout(t1));
+  }, [state, key, refreshUser]);
+
+  if (!state?.req) return <Navigate to="/home" replace />;
+  const ref = result?.reference;
+
+  return (
+    <div className="py" style={{ background: look.bg }}>
+      <style>{css}</style>
+      <Shapes count={7} salt={31} />
+      <div className="py-glass" />
+      <div className="py-in">
+        {(phase === 'sending' || phase === 'confirming') && (
+          <section role="status" aria-live="polite" style={{ flex: 1, display: 'flex', flexDirection: 'column', justifyContent: 'center', gap: 28 }}>
+            <div>
+              <p style={{ fontSize: 15, fontWeight: 700 }}>{state.title}</p>
+              <p className="num" style={{ fontSize: 64, fontWeight: 800, letterSpacing: '-0.05em', lineHeight: 1, marginTop: 6 }}>{naira(state.amount)}</p>
+              <p style={{ fontSize: 16, fontWeight: 600, marginTop: 8 }}>to {state.to}</p>
+            </div>
+            <div style={{ height: 10, borderRadius: 5, background: 'rgba(17,17,17,.1)', overflow: 'hidden' }}><div style={{ height: '100%', borderRadius: 5, background: '#111', animation: 'py-fill 4s cubic-bezier(.3,.6,.4,1) forwards' }} /></div>
+            <ol style={{ listStyle: 'none', display: 'grid', gap: 12 }}>
+              {[['Sent', true], ['Confirming with the network', phase === 'confirming'], ['Done', false]].map(([t, on], i) => (
+                <li key={t} style={{ display: 'flex', alignItems: 'center', gap: 12, fontSize: 16, fontWeight: 700, opacity: on || i === 0 ? 1 : .45 }}>
+                  <span style={{ width: 26, height: 26, borderRadius: '50%', background: on ? look.c[i] : 'rgba(17,17,17,.12)', color: on ? ink(look.c[i]) : '#111', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>{on ? <Icon name="check" size={15} stroke={3} /> : null}</span>{t}
+                </li>
+              ))}
+            </ol>
+          </section>
+        )}
+
+        {phase === 'done' && (
+          <section role="status" aria-live="polite" style={{ flex: 1, display: 'flex', flexDirection: 'column' }}>
+            <div style={{ flex: 1, display: 'flex', flexDirection: 'column', justifyContent: 'center', alignItems: 'center', textAlign: 'center' }}>
+              <div className="pop" style={{ width: 96, height: 96, borderRadius: '50%', background: look.c[1], color: ink(look.c[1]), display: 'flex', alignItems: 'center', justifyContent: 'center' }}><Icon name="check" size={46} stroke={3} /></div>
+              <h1 style={{ marginTop: 24, fontSize: 64, fontWeight: 800, letterSpacing: '-0.05em', lineHeight: 1 }}>Done!</h1>
+              <p style={{ marginTop: 12, fontSize: 18, fontWeight: 600 }}><span className="num">{naira(state.amount)}</span> · {state.title} sent to {state.to}</p>
+              {result?.newBalance != null && <p className="num" style={{ marginTop: 6, fontSize: 14, fontWeight: 600 }}>Wallet now {naira(result.newBalance)}</p>}
+            </div>
+            <div style={{ display: 'grid', gap: 10 }}>
+              <div style={{ display: 'flex', gap: 10 }}>
+                <button type="button" className="btn" style={{ flex: 1 }} onClick={() => nav(state.again?.path || '/buy', { replace: true, state: { phone: state.again?.phone } })}>Pay again</button>
+                <button type="button" className="btn ghost g" style={{ flex: 1 }} onClick={() => nav('/home', { replace: true })}>Back home</button>
+              </div>
+              {ref && <button type="button" onClick={() => nav(`/receipt/${ref}`, { replace: true })} style={{ height: 40, border: 0, background: 'none', fontSize: 15, fontWeight: 700 }}>View receipt</button>}
+            </div>
+            <div aria-hidden="true" style={{ position: 'fixed', left: '50%', top: '42%', pointerEvents: 'none' }}>
+              {confetti.map((p, i) => <span key={i} style={{ '--dx': `${p.dx}px`, '--up': `${p.up}px`, '--fall': `${p.fall}px`, '--sp': `${p.sp}deg`, position: 'absolute', width: p.w, height: p.round ? p.w : p.w * 1.6, borderRadius: p.round ? '50%' : 2, background: p.c, animation: `py-c ${p.t}s cubic-bezier(.2,.7,.4,1) forwards` }} />)}
+            </div>
+          </section>
+        )}
+
+        {phase === 'failed' && (
+          <section role="alert" style={{ flex: 1, display: 'flex', flexDirection: 'column' }}>
+            <div style={{ flex: 1, display: 'flex', flexDirection: 'column', justifyContent: 'center' }}>
+              <div className="pop" style={{ width: 84, height: 84, background: '#111', clipPath: 'polygon(50% 0, 100% 100%, 0 100%)' }} />
+              <h1 style={{ marginTop: 24, fontSize: 48, fontWeight: 800, letterSpacing: '-0.05em', lineHeight: 1 }}>That didn’t go through.</h1>
+              <p style={{ marginTop: 12, fontSize: 17, fontWeight: 600, lineHeight: 1.4 }}>{error}</p>
+              <p style={{ marginTop: 10, fontSize: 14, fontWeight: 600 }}>If any money left your wallet, it comes straight back.</p>
+            </div>
+            <div style={{ display: 'flex', gap: 10 }}>
+              <button type="button" className="btn" style={{ flex: 1 }} onClick={() => nav(-1)}>Try again</button>
+              <button type="button" className="btn ghost g" style={{ flex: 1 }} onClick={() => nav('/home', { replace: true })}>Back home</button>
+            </div>
+          </section>
+        )}
+      </div>
+    </div>
+  );
+}
