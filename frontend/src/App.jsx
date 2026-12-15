@@ -25,6 +25,7 @@ import CableTV from './pages/Cable';
 import BettingPage from './pages/Betting';
 import Exam from './pages/Exam';
 import Gift from './pages/Gift';
+import Numbers from './pages/Numbers';
 
 // Not redesigned yet: old screens stay reachable until each one is replaced.
 const L = (name) => lazy(() => import(`./legacy/pages/${name}.jsx`));
@@ -37,7 +38,6 @@ const Maintenance = L('Maintenance');
 const InternationalTopup = L('InternationalTopup');
 const CBT = L('CBT');
 const StudyHub = L('StudyHub');
-const VirtualNumbers = L('VirtualNumbers');
 const VirtualNumbersPro = L('VirtualNumbersPro');
 const StaffPortal = L('StaffPortal');
 const StaffVerify = L('StaffVerify');
@@ -98,7 +98,7 @@ export default function App() {
             <Route path="/international" element={<Private><InternationalTopup /></Private>} />
             <Route path="/betting" element={<Private><BettingPage /></Private>} />
             <Route path="/cbt" element={<Private><CBT /></Private>} />
-            <Route path="/virtual-numbers" element={<Private><VirtualNumbers /></Private>} />
+            <Route path="/virtual-numbers" element={<Private><Numbers /></Private>} />
             <Route path="/payment/callback" element={<Private><PaymentCallback /></Private>} />
             <Route path="/wallet" element={<DollarCardLegacy />} />
 
