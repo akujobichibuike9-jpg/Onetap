@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { useLook, shapeStyle } from '../../lib/look';
 import { useAdmin, isSale, isDeposit, dayKey, naira, nshort, short, catName, fullName, num } from './data';
 import { TrendChart, HBars, Ring, Delta } from './charts';
-import { Card, Chips, Avatar, Confirm } from './kit';
+import { Card, Chips, Avatar, Confirm, Head } from './kit';
 import UserMap from './UserMap';
 
 const hello = () => { const h = new Date().getHours(); return h < 12 ? 'Morning' : h < 17 ? 'Afternoon' : 'Evening'; };
@@ -67,27 +67,8 @@ export default function Overview() {
 
   return (
     <>
-      <div className="rise" style={{ position: 'relative', marginTop: 18 }}>
-        <span aria-hidden="true" style={{ ...shapeStyle('circle', 170, look.c[0]), position: 'absolute', right: -24, top: -34 }} />
-        <span aria-hidden="true" style={{ ...shapeStyle('square', 96, look.c[1]), position: 'absolute', left: '38%', bottom: -26, transform: 'rotate(14deg)' }} />
-        <span aria-hidden="true" style={{ ...shapeStyle('tri', 84, look.c[2]), position: 'absolute', left: -18, top: 30, transform: 'rotate(-12deg)' }} />
-        <section className="g g-strong" style={{ position: 'relative', borderRadius: 32, padding: '22px 22px 20px' }}>
-          <p style={{ fontSize: 15, fontWeight: 700 }}>{hello()}, boss.</p>
-          <p style={{ marginTop: 14, fontSize: 13, fontWeight: 700, opacity: 0.7 }}>Sales today</p>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-            <span className="num" style={{ fontSize: 46, fontWeight: 800, letterSpacing: '-0.05em', lineHeight: 1.05 }}>{naira(t.sales)}</span>
-            <Delta now={t.sales || 0} before={y.sales || 0} />
-          </div>
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0,1fr))', gap: 10, marginTop: 16, maxWidth: 420 }}>
-            {[['Profit', nshort(t.profit)], ['Orders', short(t.orders)], ['New users', short(t.signups)]].map(([l, v]) => (
-              <div key={l} style={{ borderRadius: 18, padding: '10px 12px', background: 'rgba(255,255,255,.55)', border: '1px solid rgba(255,255,255,.8)' }}>
-                <div style={{ fontSize: 12, fontWeight: 700, opacity: 0.7 }}>{l}</div>
-                <div className="num" style={{ fontSize: 20, fontWeight: 800 }}>{v}</div>
-              </div>
-            ))}
-          </div>
-        </section>
-      </div>
+      <Head title={`${hello()}, boss.`} sub={<>Sales today <b className="num">{naira(t.sales)}</b> · {short(t.orders)} orders · {short(t.signups)} new users</>}
+        right={<Delta now={t.sales || 0} before={y.sales || 0} />} />
 
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, marginTop: 18 }}>
         <Chips value={range} onChange={setRange} options={[[7, '7 days'], [30, '30 days'], [90, '90 days']]} />
