@@ -100,7 +100,17 @@ const PATHS = {
   search: <><circle cx="11" cy="11" r="6.5" /><path d="m16 16 4 4" /></>,
   globe: <><circle cx="12" cy="12" r="8.5" /><path d="M3.5 12h17M12 3.5c2.5 3 2.5 14 0 17M12 3.5c-2.5 3-2.5 14 0 17" /></>,
   card: <><rect x="3" y="5.5" width="18" height="13" rx="2.5" /><path d="M3 10h18" /></>,
-  send: <path d="M5 12h14M13 6l6 6-6 6" />
+  send: <path d="M5 12h14M13 6l6 6-6 6" />,
+  chart: <path d="M4 20V10M10 20V4M16 20v-7M21 20H3" />,
+  inbox: <><path d="M3.5 13.5 6 5h12l2.5 8.5V19a1 1 0 0 1-1 1h-15a1 1 0 0 1-1-1z" /><path d="M3.5 13.5H8l1.5 2.5h5l1.5-2.5h4.5" /></>,
+  more: <><circle cx="5.5" cy="12" r="1.4" /><circle cx="12" cy="12" r="1.4" /><circle cx="18.5" cy="12" r="1.4" /></>,
+  gear: <><circle cx="12" cy="12" r="3" /><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M5.3 18.7l2.1-2.1M16.6 7.4l2.1-2.1" /></>,
+  trash: <path d="M4.5 7h15M9.5 7V4.5h5V7M6.5 7l1 13h9l1-13" />,
+  lock: <><rect x="5" y="10.5" width="14" height="10" rx="2.5" /><path d="M8.5 10.5V7.5a3.5 3.5 0 0 1 7 0v3" /></>,
+  refresh: <path d="M19.5 12a7.5 7.5 0 1 1-2.2-5.3M19.5 4v4.5H15" />,
+  megaphone: <path d="M4 10v4h3l8 4.5v-13L7 10zM18 9.5a3.5 3.5 0 0 1 0 5" />,
+  list: <path d="M8.5 6.5h12M8.5 12h12M8.5 17.5h12M4 6.5h.5M4 12h.5M4 17.5h.5" />,
+  x: <path d="M6 6l12 12M18 6 6 18" />
 };
 
 export function Icon({ name, size = 24, stroke = 1.9 }) {
@@ -110,8 +120,9 @@ export function Icon({ name, size = 24, stroke = 1.9 }) {
 }
 
 // Bottom nav. Scrolling down tucks the pill left into a single Home button; scrolling up opens it again.
-// The OneTap button on the right always opens PAY ENGINE.
-export function FloatingNav() {
+// The round button on the right is the action: the OneTap bolt (PAY ENGINE) in the app.
+const APP_ITEMS = [['/home', 'home', 'Home'], ['/services', 'grid', 'Services'], ['/history', 'clock', 'History'], ['/profile', 'user', 'Profile']];
+export function FloatingNav({ items = APP_ITEMS, tuckIcon = 'home', action, end = false }) {
   const nav = useNavigate();
   const [tucked, setTucked] = useState(false);
   useEffect(() => {
@@ -126,25 +137,25 @@ export function FloatingNav() {
     window.addEventListener('scroll', on, { passive: true });
     return () => window.removeEventListener('scroll', on);
   }, []);
-  const items = [['/home', 'home', 'Home'], ['/services', 'grid', 'Services'], ['/history', 'clock', 'History'], ['/profile', 'user', 'Profile']];
+  const act = action || { label: 'Ask PAY ENGINE', onClick: () => nav('/chat') };
   const ease = 'cubic-bezier(.2,.9,.2,1)';
   return (
     <nav aria-label="Main" style={{ position: 'fixed', left: 0, right: 0, bottom: 'calc(20px + env(safe-area-inset-bottom))', zIndex: 20, pointerEvents: 'none' }}>
-      <div style={{ maxWidth: 'var(--col)', margin: '0 auto', padding: '0 16px', display: 'flex', justifyContent: 'space-between', gap: 10 }}>
-        <div className="g" style={{ pointerEvents: 'auto', position: 'relative', overflow: 'hidden', height: 64, borderRadius: 32, width: tucked ? 64 : 'calc(100% - 74px)', transition: `width .42s ${ease}`, padding: tucked ? 0 : 6 }}>
-          <div aria-hidden={tucked} style={{ display: 'grid', gridTemplateColumns: 'repeat(4, minmax(0, 1fr))', height: '100%', width: '100%', opacity: tucked ? 0 : 1, transform: tucked ? 'translateX(-24px) scale(.9)' : 'none', transition: `opacity .25s, transform .42s ${ease}`, visibility: tucked ? 'hidden' : 'visible' }}>
-            {items.map(([to, icon, label]) => (
-              <NavLink key={to} to={to} aria-label={label} tabIndex={tucked ? -1 : 0} style={({ isActive }) => ({ borderRadius: 26, display: 'flex', alignItems: 'center', justifyContent: 'center', background: isActive ? 'rgba(17,17,17,.10)' : 'transparent' })}>
-                {({ isActive }) => <Icon name={icon} stroke={isActive ? 2.4 : 1.9} />}
+      <div style={{ maxWidth: 'var(--nav-col, var(--col))', margin: '0 auto', padding: '0 16px', display: 'flex', justifyContent: 'space-between', gap: 10 }}>
+        <div className="g" style={{ pointerEvents: 'auto', position: 'relative', overflow: 'hidden', height: 64, borderRadius: 32, width: tucked ? 64 : 'min(calc(100% - 74px), 520px)', transition: `width .42s ${ease}`, padding: tucked ? 0 : 6 }}>
+          <div aria-hidden={tucked} style={{ display: 'grid', gridTemplateColumns: `repeat(${items.length}, minmax(0, 1fr))`, height: '100%', width: '100%', opacity: tucked ? 0 : 1, transform: tucked ? 'translateX(-24px) scale(.9)' : 'none', transition: `opacity .25s, transform .42s ${ease}`, visibility: tucked ? 'hidden' : 'visible' }}>
+            {items.map(([to, icon, label, badge]) => (
+              <NavLink key={to} to={to} end={end || to === items[0][0]} aria-label={badge ? `${label}, ${badge} new` : label} tabIndex={tucked ? -1 : 0} style={({ isActive }) => ({ position: 'relative', borderRadius: 26, display: 'flex', alignItems: 'center', justifyContent: 'center', background: isActive ? 'rgba(17,17,17,.10)' : 'transparent' })}>
+                {({ isActive }) => (<><Icon name={icon} stroke={isActive ? 2.4 : 1.9} />{badge > 0 && <span aria-hidden="true" style={{ position: 'absolute', top: 6, right: 'calc(50% - 22px)', minWidth: 18, height: 18, padding: '0 5px', borderRadius: 9, background: '#E5243B', color: '#fff', fontSize: 11, fontWeight: 800, display: 'flex', alignItems: 'center', justifyContent: 'center', boxSizing: 'border-box' }}>{badge > 99 ? '99+' : badge}</span>}</>)}
               </NavLink>
             ))}
           </div>
           <button type="button" aria-label="Open menu" tabIndex={tucked ? 0 : -1} onClick={() => setTucked(false)} style={{ position: 'absolute', inset: 0, border: 0, background: 'none', display: 'flex', alignItems: 'center', justifyContent: 'center', opacity: tucked ? 1 : 0, pointerEvents: tucked ? 'auto' : 'none', transition: 'opacity .25s .12s' }}>
-            <Icon name="home" stroke={2.2} />
+            <Icon name={tuckIcon} stroke={2.2} />
           </button>
         </div>
-        <button type="button" className="tap" aria-label="Ask PAY ENGINE" onClick={() => nav('/chat')} style={{ pointerEvents: 'auto', flex: 'none', width: 64, height: 64, borderRadius: 32, border: 0, padding: 0, background: '#111', display: 'flex', alignItems: 'center', justifyContent: 'center', boxShadow: '0 10px 30px rgba(20,20,20,.18)' }}>
-          <svg viewBox="0 0 100 100" width={34} height={34} aria-hidden="true"><path d={`${TOP} ${BOT}`} fill="#fff" /></svg>
+        <button type="button" className="tap" aria-label={act.label} onClick={act.onClick} style={{ pointerEvents: 'auto', flex: 'none', width: 64, height: 64, borderRadius: 32, border: 0, padding: 0, background: '#111', display: 'flex', alignItems: 'center', justifyContent: 'center', boxShadow: '0 10px 30px rgba(20,20,20,.18)' }}>
+          <svg viewBox="0 0 100 100" width={34} height={34} aria-hidden="true" style={act.spin ? { animation: 'spin .8s linear infinite' } : undefined}><path d={`${TOP} ${BOT}`} fill="#fff" /></svg>
         </button>
       </div>
     </nav>

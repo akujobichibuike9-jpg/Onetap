@@ -39,7 +39,7 @@ import PaymentCallback from './pages/PaymentCallback';
 
 // Not redesigned yet: old screens stay reachable until each one is replaced.
 const L = (name) => lazy(() => import(`./legacy/pages/${name}.jsx`));
-const Admin = L('Admin');
+const AdminApp = lazy(() => import('./pages/admin/AdminApp'));
 const SubAdmin = L('SubAdmin');
 const StaffPortal = L('StaffPortal');
 const StaffVerify = L('StaffVerify');
@@ -118,7 +118,7 @@ export default function App() {
             <Route path="/wallet" element={<Navigate to="/dollar-card" replace />} />
 
             {/* Staff, admin and public tools (kept as they are) */}
-            <Route path="/admin/*" element={<Admin />} />
+            <Route path="/admin/*" element={<AdminApp />} />
             <Route path="/support" element={<SubAdmin />} />
             <Route path="/staff-portal" element={<StaffPortal />} />
             <Route path="/staff-verify" element={<StaffVerify />} />
