@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react';
 // Shared building blocks for every OneTap screen.
 import { useNavigate, NavLink } from 'react-router-dom';
 import { useLook, useShapes, shapeStyle } from '../lib/look';
@@ -108,21 +109,42 @@ export function Icon({ name, size = 24, stroke = 1.9 }) {
   );
 }
 
+// Bottom nav. Scrolling down tucks the pill left into a single Home button; scrolling up opens it again.
+// The OneTap button on the right always opens PAY ENGINE.
 export function FloatingNav() {
   const nav = useNavigate();
+  const [tucked, setTucked] = useState(false);
+  useEffect(() => {
+    let last = window.scrollY;
+    const on = () => {
+      const y = window.scrollY;
+      if (y < 40) setTucked(false);
+      else if (y > last + 6) setTucked(true);
+      else if (y < last - 6) setTucked(false);
+      last = y;
+    };
+    window.addEventListener('scroll', on, { passive: true });
+    return () => window.removeEventListener('scroll', on);
+  }, []);
   const items = [['/home', 'home', 'Home'], ['/services', 'grid', 'Services'], ['/history', 'clock', 'History'], ['/profile', 'user', 'Profile']];
+  const ease = 'cubic-bezier(.2,.9,.2,1)';
   return (
-    <nav aria-label="Main" style={{ position: 'fixed', left: 0, right: 0, bottom: 'calc(20px + env(safe-area-inset-bottom))', zIndex: 20 }}>
-      <div style={{ maxWidth: 'var(--col)', margin: '0 auto', padding: '0 16px', display: 'flex', gap: 10 }}>
-        <div className="g" style={{ flex: 1, height: 64, borderRadius: 32, display: 'grid', gridTemplateColumns: 'repeat(4, minmax(0, 1fr))', padding: 6 }}>
-          {items.map(([to, icon, label]) => (
-            <NavLink key={to} to={to} aria-label={label} style={({ isActive }) => ({ borderRadius: 26, display: 'flex', alignItems: 'center', justifyContent: 'center', background: isActive ? 'rgba(17,17,17,.10)' : 'transparent' })}>
-              {({ isActive }) => <Icon name={icon} stroke={isActive ? 2.4 : 1.9} />}
-            </NavLink>
-          ))}
+    <nav aria-label="Main" style={{ position: 'fixed', left: 0, right: 0, bottom: 'calc(20px + env(safe-area-inset-bottom))', zIndex: 20, pointerEvents: 'none' }}>
+      <div style={{ maxWidth: 'var(--col)', margin: '0 auto', padding: '0 16px', display: 'flex', justifyContent: 'space-between', gap: 10 }}>
+        <div className="g" style={{ pointerEvents: 'auto', position: 'relative', overflow: 'hidden', height: 64, borderRadius: 32, width: tucked ? 64 : 'calc(100% - 74px)', transition: `width .42s ${ease}`, padding: tucked ? 0 : 6 }}>
+          <div aria-hidden={tucked} style={{ display: 'grid', gridTemplateColumns: 'repeat(4, minmax(0, 1fr))', height: '100%', width: '100%', opacity: tucked ? 0 : 1, transform: tucked ? 'translateX(-24px) scale(.9)' : 'none', transition: `opacity .25s, transform .42s ${ease}`, visibility: tucked ? 'hidden' : 'visible' }}>
+            {items.map(([to, icon, label]) => (
+              <NavLink key={to} to={to} aria-label={label} tabIndex={tucked ? -1 : 0} style={({ isActive }) => ({ borderRadius: 26, display: 'flex', alignItems: 'center', justifyContent: 'center', background: isActive ? 'rgba(17,17,17,.10)' : 'transparent' })}>
+                {({ isActive }) => <Icon name={icon} stroke={isActive ? 2.4 : 1.9} />}
+              </NavLink>
+            ))}
+          </div>
+          <button type="button" aria-label="Open menu" tabIndex={tucked ? 0 : -1} onClick={() => setTucked(false)} style={{ position: 'absolute', inset: 0, border: 0, background: 'none', display: 'flex', alignItems: 'center', justifyContent: 'center', opacity: tucked ? 1 : 0, pointerEvents: tucked ? 'auto' : 'none', transition: 'opacity .25s .12s' }}>
+            <Icon name="home" stroke={2.2} />
+          </button>
         </div>
-        <button type="button" className="tap" aria-label="Quick pay" onClick={() => nav('/buy')} style={{ flex: 'none', width: 64, height: 64, borderRadius: 32, border: 0, background: '#111', color: '#fff', display: 'flex', alignItems: 'center', justifyContent: 'center', boxShadow: '0 10px 30px rgba(20,20,20,.18)' }}>
-          <Icon name="plus" size={26} stroke={2.2} />
+        <button type="button" className="tap" aria-label="Ask PAY ENGINE" onClick={() => nav('/chat')} style={{ pointerEvents: 'auto', flex: 'none', width: 64, height: 64, borderRadius: 32, border: 0, padding: 0, background: '#111', display: 'flex', alignItems: 'center', justifyContent: 'center', boxShadow: '0 10px 30px rgba(20,20,20,.18)' }}>
+          <svg viewBox="0 0 100 100" width={34} height={34} aria-hidden="true"><path d={`${TOP} ${BOT}`} fill="#fff" /></svg>
         </button>
       </div>
     </nav>
