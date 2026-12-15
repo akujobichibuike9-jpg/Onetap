@@ -20,12 +20,12 @@ import Fund from './pages/Fund';
 import History from './pages/History';
 import Profile from './pages/Profile';
 import HomeStyle from './pages/HomeStyle';
+import Power from './pages/Power';
+import CableTV from './pages/Cable';
 
 // Not redesigned yet: old screens stay reachable until each one is replaced.
 const L = (name) => lazy(() => import(`./legacy/pages/${name}.jsx`));
 const Dashboard = L('Dashboard');
-const Electricity = L('Electricity');
-const Cable = L('Cable');
 const KYC = L('KYC');
 const Admin = L('Admin');
 const SubAdmin = L('SubAdmin');
@@ -85,8 +85,8 @@ export default function App() {
             {['esim', 'dollar-card', 'wallets', 'send-abroad', 'chat', 'notifications', 'send'].map((n) => (
               <Route key={n} path={`/${n}`} element={<Private><Soon name={n} /></Private>} />
             ))}
-            <Route path="/electricity" element={<Private><Electricity /></Private>} />
-            <Route path="/cable" element={<Private><Cable /></Private>} />
+            <Route path="/electricity" element={<Private><Power /></Private>} />
+            <Route path="/cable" element={<Private><CableTV /></Private>} />
             <Route path="/kyc" element={<Private><KYC /></Private>} />
             <Route path="/fund-wallet" element={<Private><Fund /></Private>} />
             <Route path="/history" element={<Private><History /></Private>} />

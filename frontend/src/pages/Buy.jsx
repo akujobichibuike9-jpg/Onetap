@@ -26,10 +26,12 @@ export default function Buy() {
   const [ptype, setPtype] = useState('');
   const [plan, setPlan] = useState(null);
   const [error, setError] = useState('');
+  const [markup, setMarkup] = useState(0);
 
   useEffect(() => {
     api.get('/vtu/networks').then((r) => { const n = r.data.networks || []; setNetworks(n); setNet((cur) => cur || n[0] || null); })
       .catch(() => setError('Couldn’t load networks. Pull to refresh or try again.'));
+    api.get('/settings/pricing').then((r) => setMarkup(Number(r.data.vtu_markup ?? 0))).catch(() => {});
   }, []);
 
   useEffect(() => {
@@ -41,13 +43,13 @@ export default function Buy() {
 
   const types = useMemo(() => [...new Set((plans || []).map((p) => p.type).filter(Boolean))], [plans]);
   const shown = (plans || []).filter((p) => !ptype || p.type === ptype);
-  const price = tab === 'airtime' ? Number(amount || 0) : Number(plan?.price || 0);
+  const price = tab === 'airtime' ? Math.ceil(Number(amount || 0) * (1 + markup / 100)) : Number(plan?.price || 0);
   const balance = Number(user?.balance || 0);
 
   const pay = () => {
     if (!net) return setError('Pick a network.');
     if (phone.length !== 11) return setError('Phone number should be 11 digits.');
-    if (tab === 'airtime' && price < 50) return setError('Minimum airtime is ₦50.');
+    if (tab === 'airtime' && Number(amount) < 50) return setError('Minimum airtime is ₦50.');
     if (tab === 'data' && !plan) return setError('Pick a data plan.');
     if (price > balance) return setError(`Not enough in your wallet. You have ${naira(balance)}.`);
     setError('');
