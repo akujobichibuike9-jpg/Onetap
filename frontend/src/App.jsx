@@ -36,6 +36,7 @@ import Maintenance from './pages/Maintenance';
 import CBT from './pages/CBT';
 import Support from './pages/Support';
 import PaymentCallback from './pages/PaymentCallback';
+import Kyc from './pages/Kyc';
 
 // Not redesigned yet: old screens stay reachable until each one is replaced.
 const L = (name) => lazy(() => import(`./legacy/pages/${name}.jsx`));
@@ -102,7 +103,7 @@ export default function App() {
             ))}
             <Route path="/electricity" element={<Private><Power /></Private>} />
             <Route path="/cable" element={<Private><CableTV /></Private>} />
-            <Route path="/kyc" element={<Private><Soon name="kyc" /></Private>} />
+            <Route path="/kyc" element={<Private><Kyc /></Private>} />
             <Route path="/fund-wallet" element={<Private><Fund /></Private>} />
             <Route path="/history" element={<Private><History /></Private>} />
             <Route path="/profile" element={<Private><Profile /></Private>} />

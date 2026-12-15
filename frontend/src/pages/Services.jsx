@@ -5,7 +5,7 @@ import { useLook, shapeStyle } from '../lib/look';
 const GROUPS = [
   ['Everyday', [['Airtime', '/airtime'], ['Data', '/data'], ['Electricity', '/electricity'], ['Cable TV', '/cable'], ['Betting', '/betting'], ['Exam PINs', '/education']]],
   ['Travel & dollars', [['Travel eSIMs', '/esim'], ['Dollar card', '/dollar-card'], ['Wallets', '/wallets'], ['Send abroad', '/send-abroad'], ['Gift cards', '/giftcards'], ['Intl top-up', '/international']]],
-  ['More', [['Virtual numbers', '/virtual-numbers'], ['JAMB CBT', '/cbt'], ['StudyHub', '/studyhub'], ['PAY ENGINE', '/chat']]]
+  ['More', [['Virtual numbers', '/virtual-numbers'], ['ID check', '/kyc'], ['JAMB CBT', '/cbt'], ['StudyHub', '/studyhub'], ['PAY ENGINE', '/chat']]]
 ];
 const KINDS = ['circle', 'square', 'tri', 'half', 'blob', 'pill'];
 
