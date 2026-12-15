@@ -31,14 +31,14 @@ import Notifications from './pages/Notifications';
 import Chat from './pages/Chat';
 import IntlTopup from './pages/Intl';
 import StudyHub from './pages/StudyHub';
+import Privacy from './pages/Privacy';
+import Maintenance from './pages/Maintenance';
 
 // Not redesigned yet: old screens stay reachable until each one is replaced.
 const L = (name) => lazy(() => import(`./legacy/pages/${name}.jsx`));
 const Dashboard = L('Dashboard');
 const Admin = L('Admin');
 const SubAdmin = L('SubAdmin');
-const Privacy = L('Privacy');
-const Maintenance = L('Maintenance');
 const CBT = L('CBT');
 const VirtualNumbersPro = L('VirtualNumbersPro');
 const StaffPortal = L('StaffPortal');
