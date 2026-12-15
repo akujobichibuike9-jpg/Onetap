@@ -16,6 +16,10 @@ import Buy from './pages/Buy';
 import Paying from './pages/Paying';
 import Receipt from './pages/Receipt';
 import Soon from './pages/Soon';
+import Fund from './pages/Fund';
+import History from './pages/History';
+import Profile from './pages/Profile';
+import HomeStyle from './pages/HomeStyle';
 
 // Not redesigned yet: old screens stay reachable until each one is replaced.
 const L = (name) => lazy(() => import(`./legacy/pages/${name}.jsx`));
@@ -23,13 +27,10 @@ const Dashboard = L('Dashboard');
 const Electricity = L('Electricity');
 const Cable = L('Cable');
 const KYC = L('KYC');
-const History = L('History');
-const Profile = L('Profile');
 const Admin = L('Admin');
 const SubAdmin = L('SubAdmin');
 const Privacy = L('Privacy');
 const Maintenance = L('Maintenance');
-const FundWallet = L('FundWallet');
 const Education = L('Education');
 const GiftCards = L('GiftCards');
 const InternationalTopup = L('InternationalTopup');
@@ -87,9 +88,10 @@ export default function App() {
             <Route path="/electricity" element={<Private><Electricity /></Private>} />
             <Route path="/cable" element={<Private><Cable /></Private>} />
             <Route path="/kyc" element={<Private><KYC /></Private>} />
-            <Route path="/fund-wallet" element={<Private><FundWallet /></Private>} />
+            <Route path="/fund-wallet" element={<Private><Fund /></Private>} />
             <Route path="/history" element={<Private><History /></Private>} />
             <Route path="/profile" element={<Private><Profile /></Private>} />
+            <Route path="/home-style" element={<Private><HomeStyle /></Private>} />
             <Route path="/education" element={<Private><Education /></Private>} />
             <Route path="/giftcards" element={<Private><GiftCards /></Private>} />
             <Route path="/international" element={<Private><InternationalTopup /></Private>} />

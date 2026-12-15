@@ -25,7 +25,9 @@ export function UserProvider({ children }) {
   const signIn = useCallback((token, u) => {
     localStorage.setItem('token', token);
     setUser(u);
-    rollLook();
+    // New colours every login, unless switched off in Profile.
+    let fresh = true; try { fresh = JSON.parse(localStorage.getItem('ot_fresh_look') ?? 'true'); } catch { /* ignore */ }
+    if (fresh) rollLook();
   }, [setUser]);
 
   const signOut = useCallback(() => {
