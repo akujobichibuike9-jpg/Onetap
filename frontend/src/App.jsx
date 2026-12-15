@@ -35,17 +35,14 @@ import Privacy from './pages/Privacy';
 import Maintenance from './pages/Maintenance';
 import CBT from './pages/CBT';
 import Support from './pages/Support';
+import PaymentCallback from './pages/PaymentCallback';
 
 // Not redesigned yet: old screens stay reachable until each one is replaced.
 const L = (name) => lazy(() => import(`./legacy/pages/${name}.jsx`));
-const Dashboard = L('Dashboard');
 const Admin = L('Admin');
 const SubAdmin = L('SubAdmin');
-const VirtualNumbersPro = L('VirtualNumbersPro');
 const StaffPortal = L('StaffPortal');
 const StaffVerify = L('StaffVerify');
-const PaymentCallback = L('PaymentCallback');
-const DollarCardLegacy = lazy(() => import('./legacy/components/DollarCard.jsx'));
 
 const Private = ({ children }) => (localStorage.getItem('token') ? children : <Navigate to="/login" replace />);
 
@@ -88,7 +85,7 @@ export default function App() {
 
             {/* App */}
             <Route path="/home" element={<Private><Home /></Private>} />
-            <Route path="/dashboard-old" element={<Private><Dashboard /></Private>} />
+            <Route path="/dashboard-old" element={<Navigate to="/home" replace />} />
             <Route path="/dashboard" element={<Navigate to="/home" replace />} />
             <Route path="/services" element={<Private><Services /></Private>} />
             <Route path="/airtime" element={<Private><Buy key="airtime" /></Private>} />
@@ -116,9 +113,9 @@ export default function App() {
             <Route path="/international" element={<Private><IntlTopup /></Private>} />
             <Route path="/betting" element={<Private><BettingPage /></Private>} />
             <Route path="/cbt" element={<Private><CBT /></Private>} />
-            <Route path="/virtual-numbers" element={<Private><Numbers /></Private>} />
+            <Route path="/virtual-numbers" element={<Private><Numbers key="std" /></Private>} />
             <Route path="/payment/callback" element={<Private><PaymentCallback /></Private>} />
-            <Route path="/wallet" element={<DollarCardLegacy />} />
+            <Route path="/wallet" element={<Navigate to="/dollar-card" replace />} />
 
             {/* Staff, admin and public tools (kept as they are) */}
             <Route path="/admin/*" element={<Admin />} />
@@ -126,7 +123,7 @@ export default function App() {
             <Route path="/staff-portal" element={<StaffPortal />} />
             <Route path="/staff-verify" element={<StaffVerify />} />
             <Route path="/studyhub" element={<Private><StudyHub /></Private>} />
-            <Route path="/virtual-numbers-pro" element={<VirtualNumbersPro />} />
+            <Route path="/virtual-numbers-pro" element={<Private><Numbers pro key="pro" /></Private>} />
             <Route path="/privacy" element={<Privacy />} />
             <Route path="/maintenance" element={<Maintenance />} />
 
