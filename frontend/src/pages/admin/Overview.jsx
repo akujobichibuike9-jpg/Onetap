@@ -2,11 +2,9 @@ import { useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useLook, shapeStyle } from '../../lib/look';
 import { useAdmin, isSale, isDeposit, dayKey, naira, nshort, short, catName, fullName, num } from './data';
-import { TrendChart, HBars, Ring, Delta } from './charts';
-import { Card, Chips, Avatar, Confirm, Head } from './kit';
+import { TrendChart, HBars, Ring } from './charts';
+import { Card, Chips, Avatar, Confirm } from './kit';
 import UserMap from './UserMap';
-
-const hello = () => { const h = new Date().getHours(); return h < 12 ? 'Morning' : h < 17 ? 'Afternoon' : 'Evening'; };
 
 function useNumbers(range) {
   const { txs, users } = useAdmin();
@@ -57,7 +55,6 @@ export default function Overview() {
   const [range, setRange] = useState(30);
   const [reset, setReset] = useState(false);
   const N = useNumbers(range);
-  const t = N.days[N.days.length - 1] || {}; const y = N.days[N.days.length - 2] || {};
 
   const buckets = useMemo(() => {
     const b = [['₦0', 0, 0], ['Under ₦1k', 0.01, 1000], ['₦1k – 10k', 1000, 10000], ['₦10k – 100k', 10000, 100000], ['Over ₦100k', 100000, Infinity]];
@@ -67,8 +64,6 @@ export default function Overview() {
 
   return (
     <>
-      <Head title={`${hello()}, boss.`} sub={<>Sales today <b className="num">{naira(t.sales)}</b> · {short(t.orders)} orders · {short(t.signups)} new users</>}
-        right={<Delta now={t.sales || 0} before={y.sales || 0} />} />
 
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, marginTop: 18 }}>
         <Chips value={range} onChange={setRange} options={[[7, '7 days'], [30, '30 days'], [90, '90 days']]} />
