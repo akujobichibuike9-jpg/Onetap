@@ -10,6 +10,7 @@ import Welcome from './pages/Welcome';
 import Login from './pages/Login';
 import Signup from './pages/Signup';
 import Forgot from './pages/Forgot';
+import Home from './pages/Home';
 
 // Not redesigned yet: old screens stay reachable until each one is replaced.
 const L = (name) => lazy(() => import(`./legacy/pages/${name}.jsx`));
@@ -69,7 +70,8 @@ export default function App() {
             <Route path="/reset-password" element={<Navigate to="/forgot" replace />} />
 
             {/* App */}
-            <Route path="/home" element={<Private><Dashboard /></Private>} />
+            <Route path="/home" element={<Private><Home /></Private>} />
+            <Route path="/dashboard-old" element={<Private><Dashboard /></Private>} />
             <Route path="/dashboard" element={<Navigate to="/home" replace />} />
             <Route path="/services" element={<Private><Services /></Private>} />
             <Route path="/airtime" element={<Private><Airtime /></Private>} />
