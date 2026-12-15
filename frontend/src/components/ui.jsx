@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 // Shared building blocks for every OneTap screen.
-import { useNavigate, NavLink } from 'react-router-dom';
+import { useNavigate, useLocation, NavLink } from 'react-router-dom';
+import api from '../lib/api';
 import { useLook, useShapes, shapeStyle } from '../lib/look';
 
 export const TOP = 'M64 8L24 56H52Z', BOT = 'M48 44H76L36 92Z';
@@ -110,7 +111,8 @@ const PATHS = {
   refresh: <path d="M19.5 12a7.5 7.5 0 1 1-2.2-5.3M19.5 4v4.5H15" />,
   megaphone: <path d="M4 10v4h3l8 4.5v-13L7 10zM18 9.5a3.5 3.5 0 0 1 0 5" />,
   list: <path d="M8.5 6.5h12M8.5 12h12M8.5 17.5h12M4 6.5h.5M4 12h.5M4 17.5h.5" />,
-  x: <path d="M6 6l12 12M18 6 6 18" />
+  x: <path d="M6 6l12 12M18 6 6 18" />,
+  chat: <path d="M5 5.5h14a1.5 1.5 0 0 1 1.5 1.5v9a1.5 1.5 0 0 1-1.5 1.5h-7.5L7 20.5v-3H5A1.5 1.5 0 0 1 3.5 16V7A1.5 1.5 0 0 1 5 5.5z" />
 };
 
 export function Icon({ name, size = 24, stroke = 1.9 }) {
@@ -121,9 +123,26 @@ export function Icon({ name, size = 24, stroke = 1.9 }) {
 
 // Bottom nav. Scrolling down tucks the pill left into a single Home button; scrolling up opens it again.
 // The round button on the right is the action: the OneTap bolt (PAY ENGINE) in the app.
-const APP_ITEMS = [['/home', 'home', 'Home'], ['/services', 'grid', 'Services'], ['/history', 'clock', 'History'], ['/profile', 'user', 'Profile']];
-export function FloatingNav({ items = APP_ITEMS, tuckIcon = 'home', action, end = false }) {
+const APP_ITEMS = [['/home', 'home', 'Home'], ['/services', 'grid', 'Services'], ['/history', 'clock', 'History'], ['/help', 'chat', 'Messages'], ['/profile', 'user', 'Profile']];
+
+// Unread support replies for the Messages button; checked on every page change and once a minute.
+function useSupportUnread(on) {
+  const { pathname } = useLocation();
+  const [n, setN] = useState(0);
+  useEffect(() => {
+    if (!on) return undefined;
+    if (pathname === '/help') { setN(0); return undefined; }
+    const get = () => api.get('/support/unread').then((r) => setN(r.data?.count || 0)).catch(() => {});
+    get();
+    const t = setInterval(get, 60000);
+    return () => clearInterval(t);
+  }, [on, pathname]);
+  return n;
+}
+export function FloatingNav({ items: given, tuckIcon = 'home', action, end = false }) {
   const nav = useNavigate();
+  const unread = useSupportUnread(!given);
+  const items = given || APP_ITEMS.map((it) => (it[0] === '/help' ? [...it, unread] : it));
   const [tucked, setTucked] = useState(false);
   useEffect(() => {
     let last = window.scrollY;

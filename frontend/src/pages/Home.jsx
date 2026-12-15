@@ -47,7 +47,10 @@ function Balance({ compact }) {
   if (compact) return (
     <section className="g" style={{ borderRadius: 26, padding: '0 12px 0 22px', height: 84, display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
       <div><p style={{ fontSize: 13, fontWeight: 600 }}>Wallet</p><div style={{ marginTop: 3 }}>{hidden ? dots : figure}</div></div>
-      <button type="button" className="btn small" onClick={() => nav('/fund-wallet')}>Add money</button>
+      <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+        <Link to="/send" className="g icon-btn tap" aria-label="Send money" style={{ width: 48, height: 48 }}><Icon name="send" size={20} stroke={2.2} /></Link>
+        <button type="button" className="btn small" onClick={() => nav('/fund-wallet')}>Add money</button>
+      </div>
     </section>
   );
   return (
