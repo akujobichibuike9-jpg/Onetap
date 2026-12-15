@@ -33,13 +33,13 @@ import IntlTopup from './pages/Intl';
 import StudyHub from './pages/StudyHub';
 import Privacy from './pages/Privacy';
 import Maintenance from './pages/Maintenance';
+import CBT from './pages/CBT';
 
 // Not redesigned yet: old screens stay reachable until each one is replaced.
 const L = (name) => lazy(() => import(`./legacy/pages/${name}.jsx`));
 const Dashboard = L('Dashboard');
 const Admin = L('Admin');
 const SubAdmin = L('SubAdmin');
-const CBT = L('CBT');
 const VirtualNumbersPro = L('VirtualNumbersPro');
 const StaffPortal = L('StaffPortal');
 const StaffVerify = L('StaffVerify');
@@ -59,6 +59,17 @@ export default function App() {
     const b = setTimeout(() => setSplash('off'), 2100);
     return () => { clearTimeout(a); clearTimeout(b); };
   }, [first]);
+
+  // Maintenance mode (switched on from admin): everyone except admin sees the maintenance screen.
+  const [down, setDown] = useState(false);
+  useEffect(() => {
+    const check = () => fetch('/api/system/status').then((r) => r.json()).then((d) => setDown(!!d.maintenance_mode)).catch(() => {});
+    check();
+    const t = setInterval(check, 60000);
+    return () => clearInterval(t);
+  }, []);
+  const isAdminPath = /^\/(admin|support|staff-)/.test(window.location.pathname);
+  if (down && !isAdminPath) return <Maintenance />;
 
   return (
     <UserProvider>
