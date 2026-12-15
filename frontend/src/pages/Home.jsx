@@ -1,5 +1,5 @@
 // Home, in three styles: Hello, Playground and Daily. "Surprise me" picks one per login.
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { Screen, Icon, Logo, naira } from '../components/ui';
 import { useUser } from '../lib/user';
@@ -13,12 +13,14 @@ const greeting = () => { const h = new Date().getHours(); return h < 12 ? 'Good 
 
 function Header() {
   const { user } = useUser();
+  const [dot, setDot] = useState(false);
+  useEffect(() => { api.get('/support/unread').then((r) => setDot((r.data.count || 0) > 0)).catch(() => {}); }, []);
   const initials = (user?.name || 'O T').split(' ').map((s) => s[0]).slice(0, 2).join('').toUpperCase();
   return (
     <header style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', height: 44 }}>
       <button type="button" onClick={rollLook} aria-label="onetap: shuffle the look" style={{ display: 'flex', alignItems: 'center', gap: 8, border: 0, background: 'none', fontSize: 24, fontWeight: 800, letterSpacing: '-0.04em' }}><Logo size={32} />onetap</button>
       <div style={{ display: 'flex', gap: 8 }}>
-        <Link to="/notifications" className="g icon-btn tap" aria-label="Notifications"><Icon name="bell" size={20} /></Link>
+        <Link to="/notifications" className="g icon-btn tap" aria-label={dot ? 'Notifications, support replied' : 'Notifications'} style={{ position: 'relative' }}><Icon name="bell" size={20} />{dot && <span aria-hidden="true" style={{ position: 'absolute', top: 9, right: 10, width: 9, height: 9, borderRadius: '50%', background: '#E5243B', border: '2px solid #fff' }} />}</Link>
         <Link to="/profile" className="g icon-btn tap" aria-label="Profile" style={{ fontSize: 14, fontWeight: 700 }}>{initials}</Link>
       </div>
     </header>

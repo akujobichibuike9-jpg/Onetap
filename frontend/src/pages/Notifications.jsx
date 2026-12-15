@@ -13,7 +13,9 @@ export default function Notifications() {
   const { txs } = useTransactions();
   const [anns, setAnns] = useState([]);
   const [seen] = useState(() => pref.get('notif_seen', 0));
+  const [support, setSupport] = useState(0);
   useEffect(() => {
+    api.get('/support/unread').then((r) => setSupport(r.data.count || 0)).catch(() => {});
     api.get('/announcements').then((r) => setAnns(r.data.announcements || [])).catch(() => {});
     pref.set('notif_seen', Date.now());
   }, []);
@@ -31,6 +33,12 @@ export default function Notifications() {
     <Screen salt={171}>
       <TopBar />
       <h1 className="h1" style={{ marginTop: 16 }}>Notifications</h1>
+      {support > 0 && (
+        <Link to="/help" className="tap" style={{ display: 'block', marginTop: 18, borderRadius: 24, padding: '16px 18px', background: '#111', color: '#fff' }}>
+          <div style={{ fontSize: 17, fontWeight: 800 }}>Support replied</div>
+          <div style={{ fontSize: 14, fontWeight: 600, opacity: 0.8, marginTop: 2 }}>{support === 1 ? '1 new message' : `${support} new messages`}. Tap to read.</div>
+        </Link>
+      )}
       {!txs && <div className="g" style={{ marginTop: 18, height: 280, borderRadius: 24, opacity: .7 }} aria-busy="true" />}
       {txs && !items.length && <p className="sub" style={{ marginTop: 18 }}>You’re all caught up.</p>}
       {items.length > 0 && (

@@ -69,7 +69,8 @@ export default function Profile() {
 
       <h2 style={{ fontSize: 13, fontWeight: 700, margin: '18px 0 8px' }}>Help</h2>
       <section className="g" style={{ borderRadius: 24, padding: '0 16px' }}>
-        <Row href="mailto:support@onetapng.com" title="Contact support" sub="A real person replies" />
+        <Row to="/help" title="Chat with support" sub="A real person replies" />
+        <Row href="mailto:support@onetapng.com" title="Email us" sub="support@onetapng.com" />
         <Row to="/privacy" title="Privacy policy" />
         <Row onClick={logout} title="Log out" right={<span />} />
       </section>

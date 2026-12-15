@@ -34,6 +34,7 @@ import StudyHub from './pages/StudyHub';
 import Privacy from './pages/Privacy';
 import Maintenance from './pages/Maintenance';
 import CBT from './pages/CBT';
+import Support from './pages/Support';
 
 // Not redesigned yet: old screens stay reachable until each one is replaced.
 const L = (name) => lazy(() => import(`./legacy/pages/${name}.jsx`));
@@ -97,6 +98,7 @@ export default function App() {
             <Route path="/send" element={<Private><Send /></Private>} />
             <Route path="/notifications" element={<Private><Notifications /></Private>} />
             <Route path="/chat" element={<Private><Chat /></Private>} />
+            <Route path="/help" element={<Private><Support /></Private>} />
             <Route path="/receipt/:ref" element={<Private><Receipt /></Private>} />
             {['esim', 'dollar-card', 'wallets', 'send-abroad'].map((n) => (
               <Route key={n} path={`/${n}`} element={<Private><Soon name={n} /></Private>} />
