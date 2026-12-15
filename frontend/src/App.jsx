@@ -6,10 +6,13 @@ import PWAInstallPrompt from './components/PWAInstallPrompt';
 
 // New design
 import Landing from './pages/Landing';
+import Welcome from './pages/Welcome';
+import Login from './pages/Login';
+import Signup from './pages/Signup';
+import Forgot from './pages/Forgot';
 
 // Not redesigned yet: old screens stay reachable until each one is replaced.
 const L = (name) => lazy(() => import(`./legacy/pages/${name}.jsx`));
-const Auth = L('Auth');
 const Dashboard = L('Dashboard');
 const Services = L('Services');
 const Airtime = L('Airtime');
@@ -58,11 +61,12 @@ export default function App() {
           <Routes>
             <Route path="/" element={<Landing />} />
 
-            {/* Auth (old screen until the new one lands) */}
-            <Route path="/login" element={<Auth />} />
-            <Route path="/signup" element={<Auth />} />
-            <Route path="/auth" element={<Auth />} />
-            <Route path="/reset-password" element={<Auth />} />
+            <Route path="/welcome" element={<Welcome />} />
+            <Route path="/login" element={<Login />} />
+            <Route path="/signup" element={<Signup />} />
+            <Route path="/forgot" element={<Forgot />} />
+            <Route path="/auth" element={<Navigate to="/login" replace />} />
+            <Route path="/reset-password" element={<Navigate to="/forgot" replace />} />
 
             {/* App */}
             <Route path="/home" element={<Private><Dashboard /></Private>} />

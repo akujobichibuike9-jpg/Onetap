@@ -1,6 +1,6 @@
 // Public landing page (onetapng.com). New palette on every visit.
 import { useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, Navigate } from 'react-router-dom';
 import { rollLook, useLook, shapeStyle } from '../lib/look';
 import { Logo, Icon } from '../components/ui';
 
@@ -54,6 +54,9 @@ export default function Landing() {
   const wide = typeof window !== 'undefined' && window.innerWidth >= 900;
   const k = wide ? 1 : 0.68;
   const loggedIn = !!localStorage.getItem('token');
+  // Opened as an installed app: skip the marketing page.
+  const standalone = typeof window !== 'undefined' && (window.matchMedia?.('(display-mode: standalone)').matches || window.navigator.standalone);
+  if (standalone) return <Navigate to={loggedIn ? '/home' : '/welcome'} replace />;
   const others = [1, 2, 3].map((k) => [['#ECEAF3', '#7B61FF', '#FF7A00'], ['#F2EEE4', '#FF8FB1', '#00A86B'], ['#E9EEE8', '#FF4F9A', '#1F6FFF']][(k + look.seed) % 3]);
 
   return (
