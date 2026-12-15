@@ -71,6 +71,13 @@ export default function Paying() {
               <h1 style={{ marginTop: 24, fontSize: 64, fontWeight: 800, letterSpacing: '-0.05em', lineHeight: 1 }}>Done!</h1>
               <p style={{ marginTop: 12, fontSize: 18, fontWeight: 600 }}><span className="num">{naira(state.amount)}</span> · {state.title} sent to {state.to}</p>
               {result?.newBalance != null && <p className="num" style={{ marginTop: 6, fontSize: 14, fontWeight: 600 }}>Wallet now {naira(result.newBalance)}</p>}
+              {result?.pin && result.pin !== 'Check SMS for PIN' && (
+                <button type="button" className="g" onClick={() => navigator.clipboard?.writeText(String(result.pin))} aria-label="Copy PIN" style={{ marginTop: 18, borderRadius: 20, padding: '14px 18px', border: 0, textAlign: 'center' }}>
+                  <span style={{ display: 'block', fontSize: 12, fontWeight: 700 }}>Your PIN · tap to copy</span>
+                  <span className="num" style={{ display: 'block', marginTop: 4, fontSize: 22, fontWeight: 800, letterSpacing: '0.06em', wordBreak: 'break-all' }}>{String(result.pin)}</span>
+                  {result.serial && <span className="num" style={{ display: 'block', marginTop: 4, fontSize: 13, fontWeight: 700 }}>Serial {result.serial}</span>}
+                </button>
+              )}
               {result?.token && (
                 <button type="button" className="g" onClick={() => navigator.clipboard?.writeText(String(result.token))} aria-label="Copy token" style={{ marginTop: 18, borderRadius: 20, padding: '14px 18px', border: 0, textAlign: 'center' }}>
                   <span style={{ display: 'block', fontSize: 12, fontWeight: 700 }}>Your token · tap to copy</span>
