@@ -126,3 +126,4 @@ svg { display: block; }
 @keyframes growY { from { transform: scaleY(0); } to { transform: scaleY(1); } }
 @keyframes growX { from { transform: scaleX(0); } to { transform: scaleX(1); } }
 @keyframes fadeIn { from { opacity: 0; } to { opacity: 1; } }
+@keyframes mapPulse { from { transform: scale(1); opacity: .45; } to { transform: scale(2.4); opacity: 0; } }

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
-import { useLook, ink, shapeStyle } from '../../lib/look';
+import { useLook, shapeStyle } from '../../lib/look';
 import { Btn, TopBar } from '../../components/ui';
 import { useAdmin, naira, nshort, num, fullName, ago, stamp, isSale, isDeposit, catName, dayKey } from './data';
 import { Spark } from './charts';
@@ -51,24 +51,26 @@ export default function UserDetail() {
   if (!d) return (<><TopBar title="User" onBack={() => nav('/admin/users')} /><div className="g" style={{ marginTop: 18, height: 260, borderRadius: 32, opacity: 0.6 }} aria-busy="true" /></>);
 
   const u = d.user; const blocked = u.status === 'blocked';
-  const c = look.c[(Number(u.id) || 0) % 4]; const ci = ink(c);
+  const c = look.c[(Number(u.id) || 0) % 4];
   const list = all.filter((t) => cat === 'all' || t.category === cat);
   const listRow = users.find((x) => String(x.id) === String(id));
 
   return (
     <>
       <TopBar title="User" onBack={() => (window.history.length > 1 ? nav(-1) : nav('/admin/users'))} />
-      <section className="rise" style={{ position: 'relative', overflow: 'hidden', marginTop: 16, borderRadius: 32, padding: 22, background: c, color: ci }}>
-        <span aria-hidden="true" style={{ ...shapeStyle('blob', 160, look.c[((Number(u.id) || 0) + 1) % 4]), position: 'absolute', right: -50, top: -60, opacity: 0.85 }} />
+      <div className="rise" style={{ position: 'relative', marginTop: 16 }}>
+        <span aria-hidden="true" style={{ ...shapeStyle('blob', 150, c), position: 'absolute', right: -16, top: -22 }} />
+        <span aria-hidden="true" style={{ ...shapeStyle('square', 80, look.c[((Number(u.id) || 0) + 2) % 4]), position: 'absolute', left: -12, bottom: -16, transform: 'rotate(-10deg)' }} />
+      <section className="g g-strong" style={{ position: 'relative', borderRadius: 32, padding: 22 }}>
         <div style={{ position: 'relative' }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
             <span style={{ background: '#fff', borderRadius: '50%', padding: 3 }}><Avatar user={u} id={`${u.id}x`} size={52} /></span>
             <div style={{ minWidth: 0 }}>
               <h1 style={{ fontSize: 26, fontWeight: 800, letterSpacing: '-0.04em', lineHeight: 1.1 }}>{u.name || fullName(u)}</h1>
-              <div style={{ marginTop: 4 }}><span style={{ display: 'inline-flex', height: 24, alignItems: 'center', padding: '0 10px', borderRadius: 12, fontSize: 12, fontWeight: 800, background: blocked ? '#B3261E' : 'rgba(255,255,255,.85)', color: blocked ? '#fff' : '#12753F', textTransform: 'capitalize' }}>{u.status || 'active'}</span></div>
+              <div style={{ marginTop: 4 }}><span style={{ display: 'inline-flex', height: 24, alignItems: 'center', padding: '0 10px', borderRadius: 12, fontSize: 12, fontWeight: 800, background: blocked ? '#B3261E' : 'rgba(18,117,63,.12)', color: blocked ? '#fff' : '#12753F', textTransform: 'capitalize' }}>{u.status || 'active'}</span></div>
             </div>
           </div>
-          <p style={{ marginTop: 16, fontSize: 13, fontWeight: 700, opacity: 0.8 }}>Wallet</p>
+          <p style={{ marginTop: 16, fontSize: 13, fontWeight: 700, opacity: 0.7 }}>Wallet</p>
           <p className="num" style={{ fontSize: 42, fontWeight: 800, letterSpacing: '-0.05em', lineHeight: 1.05 }}>{naira(u.balance)}</p>
           <div style={{ marginTop: 12, fontSize: 14, fontWeight: 600, lineHeight: 1.6 }}>
             {u.email && <div>{u.email}</div>}
@@ -78,6 +80,7 @@ export default function UserDetail() {
           </div>
         </div>
       </section>
+      </div>
 
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(5, minmax(0,1fr))', gap: 8, marginTop: 12 }}>
         {[['Credit', () => setMoney('credit')], ['Debit', () => setMoney('debit')], [blocked ? 'Unblock' : 'Block', () => setBlock(true)], ['Message', () => nav(`/admin/inbox/${u.id}`)], ['Delete', () => setDel(true)]].map(([l, fn]) => (
