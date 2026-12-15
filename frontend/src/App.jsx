@@ -26,6 +26,8 @@ import BettingPage from './pages/Betting';
 import Exam from './pages/Exam';
 import Gift from './pages/Gift';
 import Numbers from './pages/Numbers';
+import Send from './pages/Send';
+import Notifications from './pages/Notifications';
 
 // Not redesigned yet: old screens stay reachable until each one is replaced.
 const L = (name) => lazy(() => import(`./legacy/pages/${name}.jsx`));
@@ -81,8 +83,10 @@ export default function App() {
             <Route path="/data" element={<Private><Buy key="data" /></Private>} />
             <Route path="/buy" element={<Private><Buy key="buy" /></Private>} />
             <Route path="/paying" element={<Private><Paying /></Private>} />
+            <Route path="/send" element={<Private><Send /></Private>} />
+            <Route path="/notifications" element={<Private><Notifications /></Private>} />
             <Route path="/receipt/:ref" element={<Private><Receipt /></Private>} />
-            {['esim', 'dollar-card', 'wallets', 'send-abroad', 'chat', 'notifications', 'send'].map((n) => (
+            {['esim', 'dollar-card', 'wallets', 'send-abroad', 'chat'].map((n) => (
               <Route key={n} path={`/${n}`} element={<Private><Soon name={n} /></Private>} />
             ))}
             <Route path="/electricity" element={<Private><Power /></Private>} />
