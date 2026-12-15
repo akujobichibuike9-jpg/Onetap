@@ -24,6 +24,7 @@ import Power from './pages/Power';
 import CableTV from './pages/Cable';
 import BettingPage from './pages/Betting';
 import Exam from './pages/Exam';
+import Gift from './pages/Gift';
 
 // Not redesigned yet: old screens stay reachable until each one is replaced.
 const L = (name) => lazy(() => import(`./legacy/pages/${name}.jsx`));
@@ -33,7 +34,6 @@ const Admin = L('Admin');
 const SubAdmin = L('SubAdmin');
 const Privacy = L('Privacy');
 const Maintenance = L('Maintenance');
-const GiftCards = L('GiftCards');
 const InternationalTopup = L('InternationalTopup');
 const CBT = L('CBT');
 const StudyHub = L('StudyHub');
@@ -94,7 +94,7 @@ export default function App() {
             <Route path="/home-style" element={<Private><HomeStyle /></Private>} />
             <Route path="/education" element={<Private><Exam /></Private>} />
             <Route path="/exam-pins" element={<Private><Exam /></Private>} />
-            <Route path="/giftcards" element={<Private><GiftCards /></Private>} />
+            <Route path="/giftcards" element={<Private><Gift /></Private>} />
             <Route path="/international" element={<Private><InternationalTopup /></Private>} />
             <Route path="/betting" element={<Private><BettingPage /></Private>} />
             <Route path="/cbt" element={<Private><CBT /></Private>} />

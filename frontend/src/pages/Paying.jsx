@@ -71,6 +71,13 @@ export default function Paying() {
               <h1 style={{ marginTop: 24, fontSize: 64, fontWeight: 800, letterSpacing: '-0.05em', lineHeight: 1 }}>Done!</h1>
               <p style={{ marginTop: 12, fontSize: 18, fontWeight: 600 }}><span className="num">{naira(state.amount)}</span> · {state.title} sent to {state.to}</p>
               {result?.newBalance != null && <p className="num" style={{ marginTop: 6, fontSize: 14, fontWeight: 600 }}>Wallet now {naira(result.newBalance)}</p>}
+              {(result?.data?.cardNumber || result?.data?.pinCode) && (
+                <button type="button" className="g" onClick={() => navigator.clipboard?.writeText(String(result.data.cardNumber || result.data.pinCode))} aria-label="Copy gift card code" style={{ marginTop: 18, borderRadius: 20, padding: '14px 18px', border: 0, textAlign: 'center' }}>
+                  <span style={{ display: 'block', fontSize: 12, fontWeight: 700 }}>Your card code · tap to copy · also emailed</span>
+                  {result.data.cardNumber && <span className="num" style={{ display: 'block', marginTop: 4, fontSize: 20, fontWeight: 800, letterSpacing: '0.04em', wordBreak: 'break-all' }}>{result.data.cardNumber}</span>}
+                  {result.data.pinCode && <span className="num" style={{ display: 'block', marginTop: 4, fontSize: 14, fontWeight: 700 }}>PIN {result.data.pinCode}</span>}
+                </button>
+              )}
               {result?.pin && result.pin !== 'Check SMS for PIN' && (
                 <button type="button" className="g" onClick={() => navigator.clipboard?.writeText(String(result.pin))} aria-label="Copy PIN" style={{ marginTop: 18, borderRadius: 20, padding: '14px 18px', border: 0, textAlign: 'center' }}>
                   <span style={{ display: 'block', fontSize: 12, fontWeight: 700 }}>Your PIN · tap to copy</span>
