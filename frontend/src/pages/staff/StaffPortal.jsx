@@ -1,8 +1,8 @@
 // Staff portal: manage OneTap staff and print ID badges that anyone can verify by QR.
 import { useEffect, useMemo, useRef, useState } from 'react';
-import QRCode from 'qrcode';
 import AuthShell from '../../components/AuthShell';
-import { Shapes, Logo, Btn, Icon, TOP, BOT } from '../../components/ui';
+import { Shapes, Logo, Btn, Icon } from '../../components/ui';
+import { BadgePreview, PrintArea, printBadge } from './Badge';
 import { useLook, shapeStyle, rollLook } from '../../lib/look';
 import { Sheet, Confirm, Pill, Chips, Search, Card, Head, Empty, Avatar } from '../admin/kit';
 
@@ -18,7 +18,6 @@ async function req(pw, path = '', { method = 'GET', body } = {}) {
   if (!r.ok) { const e = new Error(d.error || `That didn’t work (${r.status}).`); e.status = r.status; throw e; }
   return d;
 }
-const verifyUrl = (id) => `${window.location.origin}/staff-verify?id=${encodeURIComponent(id)}`;
 const fmtDate = (d) => (d ? new Date(d).toLocaleDateString('en-NG', { day: 'numeric', month: 'short', year: 'numeric' }) : '');
 
 // Shrink a chosen photo to a 320px square JPEG so it fits in the staff record.
@@ -72,6 +71,7 @@ function Portal({ pw, staff, setStaff, signOut }) {
   const [open, setOpen] = useState(null);
   const [ask, setAsk] = useState(null);
   const [toast, setToast] = useState('');
+  const [job, setJob] = useState(null);
   useEffect(() => { if (!toast) return undefined; const t = setTimeout(() => setToast(''), 3000); return () => clearTimeout(t); }, [toast]);
   const reload = () => req(pw).then((d) => setStaff(d.staff || [])).catch(() => {});
 
@@ -121,9 +121,10 @@ function Portal({ pw, staff, setStaff, signOut }) {
 
       {cur && (
         <Sheet open onClose={() => setOpen(null)} title={cur.full_name}>
-          <Badge m={cur} />
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0,1fr))', gap: 8, marginTop: 14 }}>
-            <button type="button" className="btn small" onClick={() => window.print()}>Print badge</button>
+          <BadgePreview m={cur} />
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0,1fr))', gap: 8, marginTop: 16 }}>
+            <button type="button" className="btn small" onClick={() => printBadge(setJob, cur, 'card')}>Print on card</button>
+            <button type="button" className="btn small" onClick={() => printBadge(setJob, cur, 'a4')}>Print on A4</button>
             <button type="button" className="btn small ghost g" onClick={() => { setEdit({ ...EMPTY, ...cur, photo_url: cur.photo_url || '', date_employed: cur.date_employed?.slice(0, 10) || '' }); setOpen(null); }}>Edit</button>
             {cur.status !== 'active' && <button type="button" className="btn small ghost g" onClick={() => setAsk({ m: cur, to: 'active' })}>Reactivate</button>}
             {cur.status === 'active' && <button type="button" className="btn small ghost g" onClick={() => setAsk({ m: cur, to: 'suspended' })}>Suspend</button>}
@@ -154,6 +155,7 @@ function Portal({ pw, staff, setStaff, signOut }) {
           setOpen(null); setToast('Done.'); reload();
         }} />
 
+      <PrintArea job={job} />
       {toast && <div style={{ position: 'fixed', top: 14, left: 16, right: 16, zIndex: 60, display: 'flex', justifyContent: 'center', pointerEvents: 'none' }}><div role="status" className="rise" style={{ padding: '12px 18px', borderRadius: 22, background: '#111', color: '#fff', fontSize: 14, fontWeight: 800 }}>{toast}</div></div>}
     </div>
   );
@@ -162,44 +164,6 @@ function Portal({ pw, staff, setStaff, signOut }) {
 function Face({ m, size }) {
   if (m.photo_url) return <img src={m.photo_url} alt="" style={{ width: size, height: size, borderRadius: size * 0.32, objectFit: 'cover', flex: 'none' }} />;
   return <Avatar user={{ first_name: m.full_name }} id={m.staff_id} size={size} />;
-}
-
-// The printable ID badge. Print hides everything else on the page.
-export function Badge({ m }) {
-  const look = useLook();
-  const [qr, setQr] = useState('');
-  useEffect(() => { QRCode.toDataURL(verifyUrl(m.staff_id), { margin: 1, width: 240, color: { dark: '#111111', light: '#FFFFFF' } }).then(setQr).catch(() => setQr('')); }, [m.staff_id]);
-  return (
-    <>
-      <style>{'@media print { body * { visibility: hidden !important; } .id-badge, .id-badge * { visibility: visible !important; } .id-badge { position: fixed !important; left: 50% !important; top: 20mm !important; transform: translateX(-50%) !important; box-shadow: none !important; -webkit-print-color-adjust: exact; print-color-adjust: exact; } }'}</style>
-      <div className="id-badge" style={{ position: 'relative', overflow: 'hidden', width: '100%', maxWidth: 320, margin: '0 auto', borderRadius: 28, background: '#fff', boxShadow: '0 14px 40px rgba(17,17,17,.14)', color: '#111' }}>
-        <div style={{ position: 'relative', height: 110, background: '#111', overflow: 'hidden' }}>
-          <span aria-hidden="true" style={{ ...shapeStyle('circle', 120, look.c[0]), position: 'absolute', right: -30, top: -40 }} />
-          <span aria-hidden="true" style={{ ...shapeStyle('tri', 60, look.c[2]), position: 'absolute', left: 120, bottom: -14, transform: 'rotate(15deg)' }} />
-          <div style={{ position: 'absolute', left: 18, top: 16, display: 'flex', alignItems: 'center', gap: 8, color: '#fff' }}>
-            <svg viewBox="0 0 100 100" width="26" height="26" aria-hidden="true"><path d={`${TOP} ${BOT}`} fill="#fff" /></svg>
-            <span style={{ fontSize: 20, fontWeight: 800, letterSpacing: '-0.04em' }}>onetap<span style={{ display: 'block', fontSize: 10, fontWeight: 700, letterSpacing: 0, opacity: 0.8, marginTop: -2 }}>by Chivera</span></span>
-          </div>
-        </div>
-        <div style={{ display: 'flex', justifyContent: 'center', marginTop: -46, position: 'relative' }}>
-          <span style={{ background: '#fff', borderRadius: 30, padding: 5 }}><Face m={m} size={92} /></span>
-        </div>
-        <div style={{ textAlign: 'center', padding: '10px 18px 0' }}>
-          <div style={{ fontSize: 22, fontWeight: 800, letterSpacing: '-0.03em', lineHeight: 1.15 }}>{m.full_name}</div>
-          <div style={{ fontSize: 14, fontWeight: 700, marginTop: 4 }}>{m.role}</div>
-          {m.department && <div style={{ fontSize: 13, fontWeight: 600, opacity: 0.7 }}>{m.department}</div>}
-        </div>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 14, margin: '16px 18px 18px', padding: 12, borderRadius: 20, background: '#F3F2EE' }}>
-          {qr ? <img src={qr} alt={`QR code to verify ${m.staff_id}`} width="84" height="84" style={{ borderRadius: 10, flex: 'none' }} /> : <span style={{ width: 84, height: 84 }} />}
-          <div style={{ minWidth: 0 }}>
-            <div style={{ fontSize: 11, fontWeight: 700, opacity: 0.65 }}>Staff ID</div>
-            <div className="num" style={{ fontSize: 19, fontWeight: 800, letterSpacing: '0.02em' }}>{m.staff_id}</div>
-            <div style={{ fontSize: 11, fontWeight: 700, opacity: 0.65, marginTop: 4 }}>Scan to verify</div>
-          </div>
-        </div>
-      </div>
-    </>
-  );
 }
 
 function EditSheet({ value, onClose, onSave }) {
