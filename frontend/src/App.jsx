@@ -41,9 +41,8 @@ import Kyc from './pages/Kyc';
 // Not redesigned yet: old screens stay reachable until each one is replaced.
 const L = (name) => lazy(() => import(`./legacy/pages/${name}.jsx`));
 const AdminApp = lazy(() => import('./pages/admin/AdminApp'));
-const SubAdmin = L('SubAdmin');
-const StaffPortal = L('StaffPortal');
-const StaffVerify = L('StaffVerify');
+const StaffPortal = lazy(() => import('./pages/staff/StaffPortal'));
+const StaffVerify = lazy(() => import('./pages/staff/StaffVerify'));
 
 const Private = ({ children }) => (localStorage.getItem('token') ? children : <Navigate to="/login" replace />);
 
@@ -120,7 +119,7 @@ export default function App() {
 
             {/* Staff, admin and public tools (kept as they are) */}
             <Route path="/admin/*" element={<AdminApp />} />
-            <Route path="/support" element={<SubAdmin />} />
+            <Route path="/support/*" element={<AdminApp role="support" />} />
             <Route path="/staff-portal" element={<StaffPortal />} />
             <Route path="/staff-verify" element={<StaffVerify />} />
             <Route path="/studyhub" element={<Private><StudyHub /></Private>} />

@@ -2,10 +2,9 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 
 const BASE = import.meta.env.VITE_API_URL || '/api';
-const KEY = 'ot_admin';
 
-export async function adminFetch(key, path, { method = 'GET', body } = {}) {
-  const r = await fetch(`${BASE}/admin${path}`, {
+export async function adminFetch(key, path, { method = 'GET', body } = {}, base = '/admin') {
+  const r = await fetch(`${BASE}${base}${path}`, {
     method,
     headers: { 'x-admin-key': key, ...(body ? { 'Content-Type': 'application/json' } : {}) },
     body: body ? JSON.stringify(body) : undefined,
@@ -21,37 +20,48 @@ export const useAdmin = () => useContext(Ctx);
 
 const EMPTY = { stats: null, users: [], usersTotal: 0, txs: [], logs: [], anns: [], pricing: {}, system: {}, rates: null };
 
-export function AdminProvider({ children }) {
+// role 'admin': full control at /admin. role 'support': sub-admin at /support, read-only plus action requests.
+export function AdminProvider({ children, role = 'admin' }) {
+  const isAdmin = role === 'admin';
+  const base = isAdmin ? '/admin' : '/subadmin';
+  const root = isAdmin ? '/admin' : '/support';
+  const KEY = isAdmin ? 'ot_admin' : 'ot_support';
   const [key, setKey] = useState(() => { try { return sessionStorage.getItem(KEY) || ''; } catch { return ''; } });
   const [d, setD] = useState(EMPTY);
   const [loading, setLoading] = useState(false);
   const [counts, setCounts] = useState({ unread: 0, pending: 0 });
   const [toast, setToast] = useState(null);
 
-  const call = useCallback((path, opts) => adminFetch(key, path, opts), [key]);
+  const call = useCallback((path, opts) => adminFetch(key, path, opts, base), [key, base]);
 
-  const signOut = useCallback(() => { try { sessionStorage.removeItem(KEY); } catch { /* ignore */ } setKey(''); setD(EMPTY); }, []);
-  const signIn = useCallback(async (k) => {
-    const stats = await adminFetch(k, '/stats');
+  const signOut = useCallback(() => { try { sessionStorage.removeItem(KEY); } catch { /* ignore */ } setKey(''); setD(EMPTY); }, [KEY]);
+  const signIn = useCallback(async (pw) => {
+    let k = pw;
+    if (isAdmin) { const stats = await adminFetch(pw, '/stats'); setD((x) => ({ ...x, stats })); }
+    else { k = (await adminFetch('', '/login', { method: 'POST', body: { password: pw } }, base)).key; }
     try { sessionStorage.setItem(KEY, k); } catch { /* ignore */ }
-    setD((x) => ({ ...x, stats }));
     setKey(k);
-  }, []);
+  }, [isAdmin, base, KEY]);
 
   const loadCounts = useCallback(async () => {
     if (!key) return;
     const [u, p] = await Promise.all([
-      adminFetch(key, '/support/unread').catch(() => null),
-      adminFetch(key, '/action-requests?status=pending').catch(() => null),
+      adminFetch(key, '/support/unread', {}, base).catch(() => null),
+      isAdmin ? adminFetch(key, '/action-requests?status=pending').catch(() => null) : null,
     ]);
     setCounts({ unread: u?.count || 0, pending: p?.pending_count || 0 });
-  }, [key]);
+  }, [key, base, isAdmin]);
 
   const refresh = useCallback(async () => {
     if (!key) return;
     setLoading(true);
-    const get = (p, fb) => adminFetch(key, p).catch((e) => { if (e.status === 401 || e.status === 403) throw e; return fb; });
+    const get = (p, fb) => adminFetch(key, p, {}, base).catch((e) => { if (e.status === 401 || e.status === 403) throw e; return fb; });
     try {
+      if (!isAdmin) {
+        const [u, t, l] = await Promise.all([get('/users', {}), get('/transactions', {}), get('/logs', {})]);
+        setD({ ...EMPTY, users: u.users || [], usersTotal: u.total || (u.users || []).length, txs: t.transactions || [], logs: l.logs || [] });
+        setLoading(false); loadCounts(); return;
+      }
       const [stats, u, t, l, a, p, sys, rates] = await Promise.all([
         get('/stats', null), get('/users', {}), get('/transactions', {}), get('/logs', {}), get('/announcements', {}),
         get('/settings/pricing', {}), get('/settings/system', {}), get('/exchange-rates', null),
@@ -63,7 +73,7 @@ export function AdminProvider({ children }) {
     } catch (e) { if (e.status === 401 || e.status === 403) signOut(); }
     setLoading(false);
     loadCounts();
-  }, [key, loadCounts, signOut]);
+  }, [key, base, isAdmin, loadCounts, signOut]);
 
   useEffect(() => { refresh(); }, [refresh]);
   useEffect(() => { if (!key) return undefined; const t = setInterval(loadCounts, 30000); return () => clearInterval(t); }, [key, loadCounts]);
@@ -72,7 +82,7 @@ export function AdminProvider({ children }) {
   const patch = useCallback((part) => setD((x) => ({ ...x, ...part })), []);
   const say = useCallback((text, bad = false) => setToast({ text, bad, id: Date.now() }), []);
 
-  const value = useMemo(() => ({ key, signIn, signOut, call, refresh, loading, counts, loadCounts, patch, say, toast, ...d }), [key, signIn, signOut, call, refresh, loading, counts, loadCounts, patch, say, toast, d]);
+  const value = useMemo(() => ({ key, signIn, signOut, call, refresh, loading, counts, loadCounts, patch, say, toast, role, isAdmin, root, ...d }), [key, signIn, signOut, call, refresh, loading, counts, loadCounts, patch, say, toast, role, isAdmin, root, d]);
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }
 

@@ -82,6 +82,15 @@ export default function Kyc() {
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
   const [res, setRes] = useState(null);
+  const [past, setPast] = useState([]);
+  const loadPast = () => api.get('/kyc/history').then((r) => setPast(r.data.checks || [])).catch(() => setPast([]));
+  useEffect(() => { loadPast(); }, []);
+  const reopen = (c) => {
+    const [t, h] = c.service_type === 'nin-demography' ? ['NIN', 'demo'] : [c.service_type.startsWith('bvn') ? 'BVN' : 'NIN', c.service_type.endsWith('-phone') ? 'phone' : 'number'];
+    setType(t); setHow(h); setNum(''); setErr('');
+    setRes({ data: c.result_data, reference: c.reference, amountCharged: Number(c.amount), at: c.created_at });
+    window.scrollTo(0, 0);
+  };
 
   useEffect(() => { api.get('/kyc/services').then((r) => setPrices(Object.fromEntries((r.data.services || []).map((s) => [s.id, s.price])))).catch(() => {}); }, []);
   const cost = (id) => prices[id] ?? FALLBACK[id];
@@ -109,7 +118,7 @@ export default function Kyc() {
     const body = how === 'number' ? { [type.toLowerCase()]: num } : how === 'phone' ? { phone } : demo;
     try {
       const r = await api.post(`/kyc/verify/${kind}`, body);
-      if (r.data.success && r.data.data) { setRes(r.data); refreshUser?.(); } else setErr(r.data.error || 'No match found.');
+      if (r.data.success && r.data.data) { setRes(r.data); refreshUser?.(); loadPast(); } else setErr(r.data.error || 'No match found.');
     } catch (x) { setErr(errMsg(x, 'No match found. You weren’t charged.')); }
     setBusy(false);
   };
@@ -143,7 +152,7 @@ export default function Kyc() {
               </div>
             )}
           </div>
-          <p style={{ marginTop: 14, fontSize: 12, fontWeight: 600, opacity: 0.65 }}>Ref {res.reference} · {naira(res.amountCharged)} · {new Date().toLocaleString('en-NG', { dateStyle: 'medium', timeStyle: 'short' })}</p>
+          <p style={{ marginTop: 14, fontSize: 12, fontWeight: 600, opacity: 0.65 }}>Ref {res.reference} · {naira(res.amountCharged)} · {new Date(res.at || Date.now()).toLocaleString('en-NG', { dateStyle: 'medium', timeStyle: 'short' })}</p>
         </section>
         <div className="no-print" style={{ display: 'flex', gap: 10, marginTop: 14 }}>
           <button type="button" className="btn" style={{ flex: 1 }} onClick={() => window.print()}>Print or PDF</button>
@@ -214,6 +223,28 @@ export default function Kyc() {
         <Btn type="submit" className="block" loading={busy} style={{ marginTop: 8 }}>{how === 'number' ? 'Verify' : 'Find'} for {naira(price)}</Btn>
         <p style={{ marginTop: 10, fontSize: 12, fontWeight: 600, opacity: 0.65, textAlign: 'center' }}>You’re only charged if a match is found.</p>
       </form>
+
+      {past.length > 0 && (
+        <section className="g" style={{ marginTop: 22, borderRadius: 26, padding: '16px 16px 6px' }}>
+          <h2 style={{ fontSize: 17, fontWeight: 800 }}>Past checks</h2>
+          <p style={{ fontSize: 13, fontWeight: 600, opacity: 0.7, marginTop: 2 }}>Open any result again for free.</p>
+          <div style={{ marginTop: 8 }}>
+            {past.map((c, i) => {
+              const { name } = readResult(c.result_data);
+              const what = { nin: 'NIN', bvn: 'BVN', 'nin-phone': 'NIN by phone', 'bvn-phone': 'BVN by phone', 'nin-demography': 'NIN by name' }[c.service_type] || c.service_type;
+              return (
+                <button key={c.id} type="button" className="row tap" onClick={() => reopen(c)} style={{ width: '100%', border: 0, borderTop: i ? '1px solid var(--line)' : 0, background: 'none', textAlign: 'left', gap: 12, padding: '12px 0' }}>
+                  <span style={{ flex: 1, minWidth: 0 }}>
+                    <span style={{ display: 'block', fontSize: 15, fontWeight: 800, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{name || c.lookup_input}</span>
+                    <span style={{ fontSize: 13, fontWeight: 600, opacity: 0.7 }}>{what} · {new Date(c.created_at).toLocaleDateString('en-NG', { day: 'numeric', month: 'short', year: 'numeric' })}</span>
+                  </span>
+                  <span className="num" style={{ fontSize: 14, fontWeight: 800 }}>{naira(c.amount)}</span>
+                </button>
+              );
+            })}
+          </div>
+        </section>
+      )}
     </Screen>
   );
 }

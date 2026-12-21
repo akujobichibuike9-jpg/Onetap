@@ -54,7 +54,7 @@ function Line({ k, v, copy }) {
 
 export function TxSheet({ t, onClose, onDeleted }) {
   const nav = useNavigate();
-  const { call, say, txs, patch } = useAdmin();
+  const { call, say, txs, patch, root, isAdmin } = useAdmin();
   const [del, setDel] = useState(false);
   if (!t) return null;
   let meta = t.metadata;
@@ -83,8 +83,8 @@ export function TxSheet({ t, onClose, onDeleted }) {
           </details>
         )}
         <div style={{ display: 'flex', gap: 8, marginTop: 16, flexWrap: 'wrap' }}>
-          {t.user_id && <button type="button" className="btn small" onClick={() => { onClose(); nav(`/admin/users/${t.user_id}`); }}>Open user</button>}
-          <button type="button" className="btn small ghost g" onClick={() => setDel(true)} style={{ color: '#B3261E' }}>Delete record</button>
+          {t.user_id && <button type="button" className="btn small" onClick={() => { onClose(); nav(`${root}/users/${t.user_id}`); }}>Open user</button>}
+          {isAdmin && <button type="button" className="btn small ghost g" onClick={() => setDel(true)} style={{ color: '#B3261E' }}>Delete record</button>}
         </div>
       </Sheet>
       <Confirm open={del} onClose={() => setDel(false)} danger title="Delete this transaction record?" word="DELETE"

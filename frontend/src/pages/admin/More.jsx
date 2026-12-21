@@ -42,7 +42,7 @@ export default function More() {
 
 export function Logs() {
   const nav = useNavigate();
-  const { logs, call, patch, say } = useAdmin();
+  const { logs, call, patch, say, root, isAdmin } = useAdmin();
   const [q, setQ] = useState('');
   const [clear, setClear] = useState(false);
   const [shown, setShown] = useState(80);
@@ -50,7 +50,7 @@ export function Logs() {
   const del = async (id) => { try { await call(`/logs/${id}`, { method: 'DELETE' }); patch({ logs: logs.filter((l) => l.id !== id) }); } catch (e) { say(e.message, true); } };
   return (
     <>
-      <TopBar title="Logs" onBack={() => nav('/admin/more')} right={<button type="button" className="chip g tap" onClick={() => setClear(true)} style={{ color: '#B3261E' }}>Clear all</button>} />
+      <TopBar title="Logs" back={isAdmin} onBack={() => nav('/admin/more')} right={isAdmin && <button type="button" className="chip g tap" onClick={() => setClear(true)} style={{ color: '#B3261E' }}>Clear all</button>} />
       <div style={{ marginTop: 16 }}><Search value={q} onChange={setQ} placeholder="Search action, email, IP, device" /></div>
       <section className="g" style={{ marginTop: 12, borderRadius: 26, padding: '0 14px' }}>
         {!list.length && <Empty>No logs.</Empty>}
@@ -61,8 +61,8 @@ export function Logs() {
               <div style={{ fontSize: 13, fontWeight: 600, opacity: 0.7, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{l.email || `User ${l.user_id}`} · {l.device_type} · {l.ip_address}</div>
               <div style={{ fontSize: 12, fontWeight: 700, opacity: 0.6 }}>{stamp(l.created_at)}</div>
             </div>
-            {l.user_id && <button type="button" className="chip g" onClick={() => nav(`/admin/users/${l.user_id}`)}>User</button>}
-            <button type="button" className="icon-btn g" aria-label="Delete log" onClick={() => del(l.id)}><Icon name="trash" size={16} /></button>
+            {l.user_id && <button type="button" className="chip g" onClick={() => nav(`${root}/users/${l.user_id}`)}>User</button>}
+            {isAdmin && <button type="button" className="icon-btn g" aria-label="Delete log" onClick={() => del(l.id)}><Icon name="trash" size={16} /></button>}
           </div>
         ))}
       </section>

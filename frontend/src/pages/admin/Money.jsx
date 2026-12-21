@@ -5,7 +5,7 @@ import { Head, Search, Chips, Confirm, Empty } from './kit';
 import { TxRow, TxSheet } from './tx';
 
 export default function Money() {
-  const { txs, call, patch, say } = useAdmin();
+  const { txs, call, patch, say, isAdmin } = useAdmin();
   const [params, setParams] = useSearchParams();
   const cat = params.get('cat') || 'all';
   const setCat = (v) => { const p = new URLSearchParams(params); if (v === 'all') p.delete('cat'); else p.set('cat', v); setParams(p, { replace: true }); };
@@ -29,7 +29,7 @@ export default function Money() {
   return (
     <>
       <Head title="Money" sub="Every transaction, newest first"
-        right={<button type="button" className={`chip g tap ${picking ? 'on' : ''}`} onClick={() => { setPicking(!picking); setSel([]); }}>{picking ? 'Done' : 'Select'}</button>} />
+        right={isAdmin && <button type="button" className={`chip g tap ${picking ? 'on' : ''}`} onClick={() => { setPicking(!picking); setSel([]); }}>{picking ? 'Done' : 'Select'}</button>} />
       <div className="kpis" style={{ marginTop: 14, gridTemplateColumns: 'repeat(4, minmax(0,1fr))' }}>
         {[['Count', sum.n.toLocaleString()], ['Sales', nshort(sum.sales)], ['Profit', nshort(sum.profit)], ['Failed', sum.failed]].map(([l, v]) => (
           <div key={l} className="g" style={{ borderRadius: 18, padding: '10px 10px' }}><div style={{ fontSize: 11, fontWeight: 700, opacity: 0.75 }}>{l}</div><div className="num" style={{ fontSize: 18, fontWeight: 800 }}>{v}</div></div>

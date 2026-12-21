@@ -3,25 +3,26 @@ import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { Btn, Icon, TopBar } from '../../components/ui';
 import { useAdmin, naira, ago, fullName, stamp } from './data';
 import { Head, Seg, Chips, Avatar, Pill, Confirm, Card, Empty } from './kit';
+import { MyRequests } from './SupportUser';
 
 export default function Inbox() {
   const [params, setParams] = useSearchParams();
   const view = params.get('v') || 'support';
-  const { counts } = useAdmin();
+  const { counts, isAdmin } = useAdmin();
   return (
     <>
       <Head title="Inbox" />
       <div style={{ marginTop: 14 }}>
-        <Seg value={view} onChange={(v) => setParams({ v }, { replace: true })} options={[['support', `Support${counts.unread ? ` · ${counts.unread}` : ''}`], ['approvals', `Approvals${counts.pending ? ` · ${counts.pending}` : ''}`]]} />
+        <Seg value={view} onChange={(v) => setParams({ v }, { replace: true })} options={[['support', `Support${counts.unread ? ` · ${counts.unread}` : ''}`], isAdmin ? ['approvals', `Approvals${counts.pending ? ` · ${counts.pending}` : ''}`] : ['approvals', 'My requests']]} />
       </div>
-      {view === 'support' ? <Conversations /> : <Approvals />}
+      {view === 'support' ? <Conversations /> : isAdmin ? <Approvals /> : <MyRequests />}
     </>
   );
 }
 
 function Conversations() {
   const nav = useNavigate();
-  const { call } = useAdmin();
+  const { call, root } = useAdmin();
   const [list, setList] = useState(null);
   useEffect(() => {
     const load = () => call('/support/conversations').then((r) => setList(r.conversations || [])).catch(() => setList((l) => l || []));
@@ -32,7 +33,7 @@ function Conversations() {
       {list === null && <Empty>Loading chats…</Empty>}
       {list?.length === 0 && <Empty>No support chats yet.</Empty>}
       {list?.map((c, k) => (
-        <button key={c.user_id} type="button" className="row tap" onClick={() => nav(`/admin/inbox/${c.user_id}`)} style={{ width: '100%', gap: 12, border: 0, borderBottom: k < list.length - 1 ? '1px solid var(--line)' : 0, background: 'none', textAlign: 'left' }}>
+        <button key={c.user_id} type="button" className="row tap" onClick={() => nav(`${root}/inbox/${c.user_id}`)} style={{ width: '100%', gap: 12, border: 0, borderBottom: k < list.length - 1 ? '1px solid var(--line)' : 0, background: 'none', textAlign: 'left' }}>
           <Avatar user={c} id={c.user_id} />
           <span style={{ flex: 1, minWidth: 0 }}>
             <span style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}><span style={{ fontSize: 15, fontWeight: 800 }}>{fullName(c)}</span><span style={{ fontSize: 12, fontWeight: 700, opacity: 0.7 }}>{ago(c.last_message_time)}</span></span>
@@ -93,7 +94,7 @@ function Approvals() {
 export function Conversation() {
   const { userId } = useParams();
   const nav = useNavigate();
-  const { call, loadCounts, say, users } = useAdmin();
+  const { call, loadCounts, say, users, root, isAdmin } = useAdmin();
   const [msgs, setMsgs] = useState(null);
   const [who, setWho] = useState(null);
   const [inp, setInp] = useState('');
@@ -113,8 +114,8 @@ export function Conversation() {
   };
   return (
     <>
-      <TopBar title={fullName(u)} onBack={() => nav('/admin/inbox')} right={<button type="button" className="g icon-btn tap" aria-label="Clear chat" onClick={() => setClear(true)}><Icon name="trash" size={18} /></button>} />
-      <button type="button" className="g tap" onClick={() => nav(`/admin/users/${userId}`)} style={{ display: 'flex', alignItems: 'center', gap: 12, width: '100%', marginTop: 14, borderRadius: 22, padding: '10px 14px', border: 0, font: 'inherit', textAlign: 'left', cursor: 'pointer' }}>
+      <TopBar title={fullName(u)} onBack={() => nav(`${root}/inbox`)} right={isAdmin && <button type="button" className="g icon-btn tap" aria-label="Clear chat" onClick={() => setClear(true)}><Icon name="trash" size={18} /></button>} />
+      <button type="button" className="g tap" onClick={() => nav(`${root}/users/${userId}`)} style={{ display: 'flex', alignItems: 'center', gap: 12, width: '100%', marginTop: 14, borderRadius: 22, padding: '10px 14px', border: 0, font: 'inherit', textAlign: 'left', cursor: 'pointer' }}>
         <Avatar user={u} id={userId} size={40} />
         <span style={{ flex: 1, minWidth: 0 }}><span style={{ display: 'block', fontSize: 15, fontWeight: 800 }}>{fullName(u)}</span><span style={{ fontSize: 13, fontWeight: 600, opacity: 0.7 }}>{u.email}{u.phone ? ` · ${u.phone}` : ''}</span></span>
         <span style={{ fontSize: 13, fontWeight: 800 }}>Profile</span>
