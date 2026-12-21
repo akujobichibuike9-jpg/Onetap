@@ -76,7 +76,7 @@ export default function Kyc() {
   const [type, setType] = useState('NIN');
   const [how, setHow] = useState('number');
   const [num, setNum] = useState('');
-  const [phone, setPhone] = useState(() => user?.phone || '');
+  const [phone, setPhone] = useState('');
   const [demo, setDemo] = useState({ firstname: '', lastname: '', gender: '', dob: '' });
   const [ok, setOk] = useState(false);
   const [busy, setBusy] = useState(false);
