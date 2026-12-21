@@ -12,8 +12,62 @@ const NUMBER = {
   BVN: { long: 'Bank Verification Number', hint: 'The 11-digit number from their bank (dial *565*0#)' },
 };
 const idFor = (type, how) => (how === 'number' ? type.toLowerCase() : how === 'phone' ? `${type.toLowerCase()}-phone` : 'nin-demography');
-const HIDE = new Set(['photo', 'image', 'signature', 'picture', 'base64image', 'data', 'status', 'message', 'reportid']);
-const label = (k) => ({ firstname: 'First name', middlename: 'Middle name', surname: 'Surname', lastname: 'Last name', telephoneno: 'Phone', phone: 'Phone', gender: 'Gender', birthdate: 'Date of birth', dob: 'Date of birth', residence_state: 'State', residence_lga: 'LGA', nin: 'NIN', bvn: 'BVN' }[k.toLowerCase()] || k.replace(/_/g, ' ').replace(/^./, (c) => c.toUpperCase()));
+// ---- Reading the provider's reply: the identity record can be nested in data/result/array, any depth ----
+const LABELS = {
+  firstname: 'First name', middlename: 'Middle name', surname: 'Surname', lastname: 'Last name', first_name: 'First name', middle_name: 'Middle name', last_name: 'Last name',
+  telephoneno: 'Phone', phone: 'Phone', mobile: 'Phone', phonenumber: 'Phone', phonenumber1: 'Phone', phonenumber2: 'Phone 2',
+  gender: 'Gender', birthdate: 'Date of birth', dob: 'Date of birth', dateofbirth: 'Date of birth',
+  residence_state: 'State', residence_lga: 'LGA', residence_address: 'Address', residence_addressline1: 'Address', residence_town: 'Town',
+  birthstate: 'State of origin', birthlga: 'LGA of origin', birthcountry: 'Country', state_of_origin: 'State of origin', state_of_residence: 'State of residence',
+  nin: 'NIN', bvn: 'BVN', email: 'Email', nationality: 'Nationality', maritalstatus: 'Marital status', marital_status: 'Marital status',
+  profession: 'Profession', trackingid: 'Tracking ID', tracking_id: 'Tracking ID', religion: 'Religion',
+  nameoncard: 'Name on card', levelofaccount: 'Account level', lgaoforigin: 'LGA of origin', lgaofresidence: 'LGA of residence',
+  stateoforigin: 'State of origin', stateofresidence: 'State of residence', registrationdate: 'Registration date', enrollmentbank: 'Enrollment bank', enrollmentbranch: 'Enrollment branch',
+};
+const SKIP = new Set(['photo', 'image', 'signature', 'picture', 'base64image', 'data', 'firstname', 'middlename', 'surname', 'lastname', 'first_name', 'last_name', 'middle_name',
+  'nameoncard', 'reportid', 'status', 'centralid', 'userid', 'vnin', 'message', 'reference', 'success', 'code', 'statuscode', 'nok_address1', 'nok_address2', 'nok_firstname',
+  'nok_middlename', 'nok_surname', 'nok_state', 'nok_postalcode', 'nok_town', 'nok_lga', 'pfirstname', 'psurname', 'pmiddlename', 'self_origin_state', 'self_origin_place',
+  'self_origin_lga', 'ospokenlang', 'spoken_language', 'nspokenlang', 'heigth', 'height', 'educationallevel', 'employmentstatus', 'residencestatus', 'title', 'watchlisted']);
+const ORDER = ['nin', 'bvn', 'trackingid', 'tracking_id', 'phonenumber1', 'telephoneno', 'phone', 'mobile', 'phonenumber', 'phonenumber2', 'email', 'gender', 'dateofbirth', 'birthdate', 'dob',
+  'nationality', 'stateoforigin', 'state_of_origin', 'birthstate', 'lgaoforigin', 'birthlga', 'stateofresidence', 'state_of_residence', 'residence_state', 'lgaofresidence', 'residence_lga',
+  'residence_town', 'residence_address', 'residence_addressline1', 'maritalstatus', 'religion', 'profession', 'levelofaccount', 'enrollmentbank', 'enrollmentbranch', 'registrationdate'];
+const KNOWN = new Set([...Object.keys(LABELS), 'photo', 'image', 'picture']);
+const parse = (v) => { if (typeof v === 'string') { try { return JSON.parse(v); } catch { return v; } } return v; };
+
+// Pick the object (anywhere in the reply) that holds the most identity fields.
+function findRecord(root) {
+  let best = null; let bestScore = 0;
+  const walk = (x, depth) => {
+    x = parse(x);
+    if (!x || typeof x !== 'object' || depth > 5) return;
+    if (Array.isArray(x)) { x.forEach((y) => walk(y, depth + 1)); return; }
+    const score = Object.keys(x).filter((k) => KNOWN.has(k.toLowerCase())).length;
+    if (score > bestScore) { best = x; bestScore = score; }
+    Object.values(x).forEach((v) => walk(v, depth + 1));
+  };
+  walk(root, 0);
+  return best;
+}
+const pickKey = (o, names) => { const k = Object.keys(o || {}).find((x) => names.includes(x.toLowerCase())); return k ? o[k] : ''; };
+const label = (k) => LABELS[k.toLowerCase()] || k.replace(/([a-z])([A-Z])/g, '$1 $2').replace(/_/g, ' ').replace(/^./, (c) => c.toUpperCase());
+const fmt = (k, v) => {
+  const lk = k.toLowerCase(); const s = String(v);
+  if ((lk.includes('phone') || lk === 'telephoneno' || lk === 'mobile') && s.startsWith('234')) return `0${s.slice(3)}`;
+  if (lk === 'gender' && /^[mf]$/i.test(s)) return /^m$/i.test(s) ? 'Male' : 'Female';
+  if (lk === 'birthcountry' && s === 'NGA') return 'Nigeria';
+  return s;
+};
+function readResult(raw) {
+  const rec = findRecord(raw) || {};
+  const first = pickKey(rec, ['firstname', 'first_name']); const middle = pickKey(rec, ['middlename', 'middle_name']); const last = pickKey(rec, ['surname', 'lastname', 'last_name']);
+  const name = pickKey(rec, ['nameoncard']) || [first, middle, last].filter(Boolean).join(' ');
+  const photo = String(pickKey(rec, ['photo', 'image', 'picture', 'base64image']) || '');
+  const rows = Object.entries(rec)
+    .filter(([k, v]) => !SKIP.has(k.toLowerCase()) && v !== null && v !== undefined && typeof v !== 'object' && String(v).trim() !== '' && String(v).length < 200)
+    .sort((a, b) => { const x = ORDER.indexOf(a[0].toLowerCase()); const y = ORDER.indexOf(b[0].toLowerCase()); return (x < 0 ? 999 : x) - (y < 0 ? 999 : y); })
+    .map(([k, v]) => [label(k), fmt(k, v)]);
+  return { name: String(name).toUpperCase(), photo: photo.length > 50 ? (photo.startsWith('data:') ? photo : `data:image/jpeg;base64,${photo}`) : null, rows, id: pickKey(rec, ['nin', 'bvn']) };
+}
 
 export default function Kyc() {
   const look = useLook();
@@ -61,10 +115,8 @@ export default function Kyc() {
   };
 
   if (res) {
-    const d = res.data || {};
-    const photo = d.photo || d.image || d.picture;
-    const src = photo && photo.length > 50 ? (photo.startsWith('data:') ? photo : `data:image/jpeg;base64,${photo}`) : null;
-    const name = [d.firstname, d.middlename, d.surname || d.lastname].filter(Boolean).join(' ');
+    const { name: found, photo: src, rows, id } = readResult(res.data);
+    const name = found;
     return (
       <Screen salt={261} shapes={3}>
         <style>{'@media print { .no-print { display: none !important; } body { background: #fff !important; } .print-card { box-shadow: none !important; backdrop-filter: none !important; background: #fff !important; } }'}</style>
@@ -75,15 +127,21 @@ export default function Kyc() {
               : <span aria-hidden="true" style={{ ...shapeStyle('blob', 92, look.c[0]), flex: 'none' }} />}
             <div style={{ minWidth: 0 }}>
               <span style={{ display: 'inline-flex', height: 26, alignItems: 'center', padding: '0 10px', borderRadius: 13, fontSize: 12, fontWeight: 800, background: 'rgba(18,117,63,.12)', color: '#12753F' }}>{type} {how === 'number' ? 'verified' : 'found'}</span>
-              <h1 style={{ marginTop: 8, fontSize: 24, fontWeight: 800, letterSpacing: '-0.03em', lineHeight: 1.1 }}>{name || d.nin || d.bvn || num}</h1>
+              <h1 style={{ marginTop: 8, fontSize: 24, fontWeight: 800, letterSpacing: '-0.03em', lineHeight: 1.1 }}>{name || id || num}</h1>
             </div>
           </div>
           <div style={{ marginTop: 16 }}>
-            {Object.entries(d).filter(([k, v]) => !HIDE.has(k.toLowerCase()) && v && typeof v !== 'object' && String(v).length < 120).map(([k, v]) => (
-              <div key={k} style={{ display: 'flex', justifyContent: 'space-between', gap: 12, padding: '11px 0', borderBottom: '1px solid var(--line)', fontSize: 15 }}>
-                <span style={{ fontWeight: 600, opacity: 0.7 }}>{label(k)}</span><span style={{ fontWeight: 800, textAlign: 'right', wordBreak: 'break-word' }}>{String(v)}</span>
+            {rows.map(([k, v], i) => (
+              <div key={`${k}${i}`} style={{ display: 'flex', justifyContent: 'space-between', gap: 12, padding: '11px 0', borderBottom: '1px solid var(--line)', fontSize: 15 }}>
+                <span style={{ fontWeight: 600, opacity: 0.7 }}>{k}</span><span style={{ fontWeight: 800, textAlign: 'right', wordBreak: 'break-word' }}>{v}</span>
               </div>
             ))}
+            {!rows.length && (
+              <div>
+                <p style={{ fontSize: 14, fontWeight: 700 }}>The provider sent the details in a format we don’t recognise yet. Here’s everything it returned:</p>
+                <pre style={{ marginTop: 8, padding: 12, borderRadius: 14, background: 'rgba(17,17,17,.05)', fontSize: 12, whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}>{JSON.stringify(parse(res.data), (k, v) => (typeof v === 'string' && v.length > 200 ? `${v.slice(0, 40)}… (${v.length} chars)` : v), 2)}</pre>
+              </div>
+            )}
           </div>
           <p style={{ marginTop: 14, fontSize: 12, fontWeight: 600, opacity: 0.65 }}>Ref {res.reference} · {naira(res.amountCharged)} · {new Date().toLocaleString('en-NG', { dateStyle: 'medium', timeStyle: 'short' })}</p>
         </section>
