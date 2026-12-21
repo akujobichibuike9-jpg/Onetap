@@ -4537,6 +4537,21 @@ app.get('/api/kyc/services', async (_, res) => {
   }
 });
 
+// The signed-in user's own past KYC checks (results were already saved at check time).
+app.get('/api/kyc/history', auth, async (req, res) => {
+  try {
+    const r = await pool.query(
+      `SELECT id, service_type, lookup_input, result_data, amount, reference, created_at
+       FROM kyc_records WHERE user_id = $1 AND result_data IS NOT NULL ORDER BY created_at DESC LIMIT 50`,
+      [req.user.id]
+    );
+    res.json({ checks: r.rows });
+  } catch (e) {
+    console.error('KYC history error:', e.message);
+    res.status(500).json({ error: 'Could not load past checks' });
+  }
+});
+
 app.post('/api/kyc/verify/:serviceId', auth, checkMaintenance, checkPayments, checkService('kyc'), async (req, res) => {
   try {
     const { serviceId } = req.params;
@@ -4630,12 +4645,9 @@ app.post('/api/kyc/verify/:serviceId', auth, checkMaintenance, checkPayments, ch
         return res.status(400).json({ error: e.response?.data?.message || 'Verification failed. Please try again.' });
       }
     } else {
-      // Mock for testing
-      responseData = {
-        firstname: 'JOHN', middlename: 'OLUMIDE', surname: 'ADEBAYO',
-        telephoneno: '08012345678', gender: 'Male', birthdate: '1990-05-15',
-        residence_state: 'Lagos', residence_lga: 'Ikeja'
-      };
+      // No provider configured: refuse instead of returning sample data (and never charge).
+      console.log('🔍 ❌ KYC_API_KEY is not set; refusing KYC request');
+      return res.status(503).json({ error: 'ID checks are not available right now. You have not been charged.' });
     }
     
     // Debit wallet
@@ -6995,6 +7007,11 @@ app.put('/api/admin/settings/system', adminAuth, async (req, res) => {
     console.log('🔧 Current settings:', JSON.stringify(current));
     
     const newSettings = { ...current, ...(status || req.body.settings) };
+    const flipsGuarded = Boolean(newSettings.maintenance_mode) !== Boolean(current.maintenance_mode)
+      || (newSettings.payment_enabled !== false) !== (current.payment_enabled !== false);
+    if (flipsGuarded && password !== ADMIN_PASSWORD) {
+      return res.status(401).json({ error: 'Admin password required to change maintenance mode or payments' });
+    }
     console.log('🔧 New settings to save:', JSON.stringify(newSettings));
     
     await pool.query(
@@ -7647,15 +7664,17 @@ app.get('/api/subadmin/my-requests', subAdminAuth, async (req, res) => {
 app.get('/api/admin/action-requests', adminAuth, async (req, res) => {
   try {
     const status = req.query.status || 'all';
+    if (!['all', 'pending', 'approved', 'rejected'].includes(status)) return res.status(400).json({ error: 'Invalid status' });
     let query = `
       SELECT r.*, CONCAT(u.first_name, ' ', u.last_name) as user_name, u.email as user_email, u.balance as user_balance, u.status as user_status
       FROM subadmin_action_requests r
       LEFT JOIN users u ON r.target_user_id = u.id
     `;
-    if (status !== 'all') query += ` WHERE r.status = '${status}'`;
+    const params = [];
+    if (status !== 'all') { params.push(status); query += ` WHERE r.status = $1`; }
     query += ` ORDER BY r.created_at DESC LIMIT 200`;
     
-    const result = await pool.query(query);
+    const result = await pool.query(query, params);
     const pendingCount = result.rows.filter(r => r.status === 'pending').length;
     res.json({ requests: result.rows, pending_count: pendingCount });
   } catch (e) {
