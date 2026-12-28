@@ -22,6 +22,24 @@ export default function Statement() {
   const [error, setError] = useState('');
   const [st, setSt] = useState(null);
   const [printing, setPrinting] = useState(false);
+  const [saving, setSaving] = useState('');
+
+  const download = async (format) => {
+    setSaving(format); setError('');
+    try {
+      const r = await api.get(`/v2/statement/${st.code}/file`, { params: { format }, responseType: 'blob' });
+      const url = URL.createObjectURL(r.data);
+      const a = document.createElement('a');
+      a.href = url; a.download = `OneTap statement ${st.from} to ${st.to}.${format}`;
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 30000);
+    } catch (e) {
+      let msg = 'Couldn’t download. Try again.';
+      try { msg = JSON.parse(await e.response.data.text()).error || msg; } catch { /* keep default */ }
+      setError(msg);
+    }
+    setSaving('');
+  };
 
   const range = useMemo(() => (period === 'custom' ? { from, to } : { from: daysAgo(Number(period)), to: lagos(new Date()) }), [period, from, to]);
 
@@ -75,10 +93,16 @@ export default function Statement() {
           <Preview><StatementDoc st={st} /></Preview>
 
           <div style={{ display: 'grid', gap: 10, marginTop: 14 }}>
-            <Btn className="block" onClick={print}>Download PDF or print</Btn>
-            <button type="button" className="btn ghost g block" onClick={() => setSt(null)}>Change period</button>
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+              <Btn className="block" loading={saving === 'pdf'} onClick={() => download('pdf')}>Download PDF</Btn>
+              <Btn className="block" loading={saving === 'docx'} onClick={() => download('docx')}>Download Word</Btn>
+            </div>
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+              <button type="button" className="btn ghost g block" onClick={print}>Print</button>
+              <button type="button" className="btn ghost g block" onClick={() => setSt(null)}>Change period</button>
+            </div>
           </div>
-          <p style={{ marginTop: 10, fontSize: 13, fontWeight: 600, lineHeight: 1.45 }}>On your phone, choose “Save as PDF” in the print screen. Anyone can check this statement is genuine by scanning its QR code.</p>
+          <p style={{ marginTop: 10, fontSize: 13, fontWeight: 600, lineHeight: 1.45 }}>Anyone you send it to can check it’s genuine by scanning its QR code.</p>
         </section>
       )}
 

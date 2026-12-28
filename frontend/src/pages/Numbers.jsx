@@ -41,12 +41,18 @@ export default function Numbers({ pro = false }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [copied, setCopied] = useState(false);
+  const [ended, setEnded] = useState(null); // { refunded } once a number closes with no code
   const poll = useRef(null);
 
   const watch = (oid) => {
     clearInterval(poll.current);
     const check = async () => {
-      try { const r = await api.get(`${B}/check/${oid}`); if (r.data.sms) { setCode(String(r.data.sms)); clearInterval(poll.current); } if (r.data.time_left) setLeft(r.data.time_left); } catch { /* keep trying */ }
+      try {
+        const r = await api.get(`${B}/check/${oid}`);
+        if (r.data.sms) { setCode(String(r.data.sms)); clearInterval(poll.current); }
+        else if (['expired', 'cancelled', 'failed'].includes(r.data.status)) { clearInterval(poll.current); setEnded({ refunded: r.data.refunded }); setLeft(0); refreshUser(); }
+        else if (r.data.time_left != null) setLeft(r.data.time_left);
+      } catch { /* keep trying */ }
     };
     check(); poll.current = setInterval(check, 5000);
   };
@@ -81,16 +87,16 @@ export default function Numbers({ pro = false }) {
     if (Number(price?.price_ngn || 0) > Number(user?.balance || 0)) return setError(`Not enough in your wallet. You have ${naira(user?.balance)}.`);
     setBusy(true); setError('');
     try {
-      const r = await api.post(`${B}/order`, { service: id(svc), country: id(cty), service_name: svc.name, country_name: cty.name });
+      const r = await api.post(`${B}/order`, { service: id(svc), country: id(cty), service_name: svc.name, country_name: cty.name }, { headers: { 'Idempotency-Key': `${Date.now()}-${Math.random().toString(36).slice(2, 10)}` } });
       setOrder({ order_id: r.data.order_id, phone_number: r.data.phone_number, service_name: svc.name, country_name: cty.name, cost_ngn: r.data.cost_ngn });
-      setLeft(r.data.expires_in || (pro ? 900 : 1200)); setCode(''); setStep('active'); watch(r.data.order_id); refreshUser();
+      setLeft(r.data.expires_in || (pro ? 900 : 1200)); setCode(''); setEnded(null); setStep('active'); watch(r.data.order_id); refreshUser();
     } catch (e) { setError(errMsg(e, 'Couldn’t get a number. You weren’t charged.')); }
     setBusy(false);
   };
   const cancel = async () => {
     setBusy(true);
     try { await api.post(`${B}/cancel/${order.order_id}`); clearInterval(poll.current); setOrder(null); setStep(first); refreshUser(); }
-    catch (e) { setError(errMsg(e, 'Couldn’t cancel yet. Try again in a minute.')); }
+    catch (e) { if (e?.response?.data?.sms) { setCode(String(e.response.data.sms)); clearInterval(poll.current); } setError(errMsg(e, 'Couldn’t cancel yet. Try again in a minute.')); }
     setBusy(false);
   };
   const back = pro ? { service: () => setStep('country'), confirm: () => setStep('service') }[step] : { country: () => setStep('service'), confirm: () => setStep('country') }[step];
@@ -103,7 +109,9 @@ export default function Numbers({ pro = false }) {
           <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 13, fontWeight: 700 }}><span>{order.service_name} · {order.country_name}</span>{left > 0 && <span className="num">{mmss(left)} left</span>}</div>
           <p className="num" style={{ marginTop: 6, fontSize: 28, fontWeight: 800, letterSpacing: '-0.02em' }}>+{String(order.phone_number).replace(/^\+/, '')}</p>
           <div aria-live="polite" style={{ marginTop: 14, minHeight: 76, borderRadius: 20, background: 'rgba(255,255,255,.6)', display: 'flex', alignItems: 'center', padding: '0 10px 0 18px', gap: 12 }}>
-            {code ? (
+            {ended && !code ? (
+              <div style={{ flex: 1 }}><p style={{ fontSize: 15, fontWeight: 800 }}>No code came.</p><p style={{ fontSize: 13, fontWeight: 600, marginTop: 2 }}>{ended.refunded ? `${naira(ended.refunded)} is back in your wallet.` : 'Your money is back in your wallet.'}</p></div>
+            ) : code ? (
               <div className="pop" style={{ flex: 1, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                 <div><p style={{ fontSize: 12, fontWeight: 700 }}>Your code</p><p className="num" style={{ fontSize: 30, fontWeight: 800, letterSpacing: '0.04em' }}>{code}</p></div>
                 <button type="button" className="btn small" onClick={async () => { try { await navigator.clipboard.writeText(code); setCopied(true); } catch { /* ignore */ } }}>{copied ? 'Copied' : 'Copy'}</button>
@@ -113,7 +121,7 @@ export default function Numbers({ pro = false }) {
             )}
           </div>
           <div style={{ display: 'flex', gap: 8, marginTop: 12 }}>
-            {code ? <button type="button" className="btn small" onClick={() => { setOrder(null); setStep(first); }}>Done</button>
+            {code || ended ? <button type="button" className="btn small" onClick={() => { setOrder(null); setEnded(null); setStep(first); }}>Done</button>
               : <Btn className="small ghost g" loading={busy} onClick={cancel}>Cancel &amp; refund</Btn>}
           </div>
           <p role="alert" className="msg err" style={{ marginTop: 10 }}>{error}</p>
@@ -130,7 +138,7 @@ export default function Numbers({ pro = false }) {
           <p style={{ fontSize: 14, fontWeight: 700 }}>{svc.name} · {cty.name}</p>
           <p className="num" style={{ marginTop: 6, fontSize: 48, fontWeight: 800, letterSpacing: '-0.05em' }}>{naira(price.price_ngn)}</p>
           {price.success_rate != null && <p style={{ fontSize: 14, fontWeight: 600 }}>{Math.round(price.success_rate)}% of codes arrive</p>}
-          <p className="sub" style={{ marginTop: 10, fontSize: 14 }}>If no code comes, cancel and you get your money back.</p>
+          <p className="sub" style={{ marginTop: 10, fontSize: 14 }}>If no code comes, you get your money back automatically. You can also cancel any time before a code arrives.</p>
           <p role="alert" className="msg err" style={{ marginTop: 10 }}>{error}</p>
           <Btn className="block" loading={busy} onClick={get} style={{ marginTop: 8 }}>Get number · {naira(price.price_ngn)}</Btn>
         </section>

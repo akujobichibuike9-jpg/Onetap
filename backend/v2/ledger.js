@@ -13,6 +13,7 @@ export const SYS = {
   ADMIN: 'sys:admin_adjustments',     // manual credits and debits by the admin
   LEGACY: 'sys:legacy_bridge',        // balances and changes coming from the old code
   BILLS: 'sys:bills_clearing',        // money taken for bills (airtime, data, power, TV) until the provider delivers or we refund
+  NUMBERS: 'sys:numbers_clearing',  // money held for virtual numbers until a code arrives or we refund
 };
 
 export const toKobo = (naira) => {

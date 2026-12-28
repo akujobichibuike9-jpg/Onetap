@@ -41,4 +41,12 @@ const st = (await get({ from: day(30), to: day(0) })).j;
 let v = await (await fetch(`${B}/api/statement-verify/${st.code}`)).json();
 check('verify: genuine statement found, name shortened, no transactions shown', v.valid && v.statement.holder === 'Ada O.' && v.statement.closing === 4300 && !v.statement.lines, JSON.stringify(v));
 let vr = await fetch(`${B}/api/statement-verify/ST-FAKE123`); check('verify: made-up number is not found', vr.status === 404, String(vr.status));
+const dl = async (code, format, tok = T) => fetch(`${B}/api/v2/statement/${code}/file?format=${format}`, { headers: { authorization: `Bearer ${tok}`, 'x-forwarded-for': `10.2.2.${Math.floor(Math.random() * 200)}` } });
+let f = await dl(st.code, 'pdf'); let buf = Buffer.from(await f.arrayBuffer());
+check('PDF download works', f.status === 200 && f.headers.get('content-type') === 'application/pdf' && buf.slice(0, 5).toString() === '%PDF-' && buf.length > 20000, `${f.status} ${buf.length}`);
+f = await dl(st.code, 'docx'); buf = Buffer.from(await f.arrayBuffer());
+check('Word download works', f.status === 200 && /wordprocessingml/.test(f.headers.get('content-type')) && buf.slice(0, 2).toString() === 'PK', `${f.status} ${buf.length}`);
+const other = jwt.sign({ userId: 999999 }, 'smoke-jwt');
+f = await dl(st.code, 'pdf', other); check('someone else cannot download your statement', f.status === 401 || f.status === 404, String(f.status));
+
 console.log(out.join('\n')); srv.kill(); await pool.end(); process.exit(out.some((l) => l.startsWith('FAIL')) ? 1 : 0);

@@ -14,6 +14,7 @@ import { makeProviderCheck } from './v2/providers.js';
 import { makeWiseSub } from './v2/wisesub.js';
 import { mountBills } from './v2/billsRoutes.js';
 import { mountStatements, initStatements } from './v2/statement.js';
+import { mountNumbers, initNumbers, smsPoolAdapter, fiveSimAdapter } from './v2/numbers.js';
 
 const app = express();
 
@@ -5132,7 +5133,7 @@ app.get('/api/cards/:id/details', auth, async (req, res) => {
 // SMSPOOL VIRTUAL NUMBERS ENDPOINTS
 // ===========================================
 
-const SMSPOOL_BASE = 'https://api.smspool.net';
+const SMSPOOL_BASE = process.env.SMSPOOL_BASE_URL || 'https://api.smspool.net';
 
 // Map SMSPool errors to user-friendly messages
 const friendlyErrorMessages = {
@@ -5179,7 +5180,8 @@ const smsPoolRequest = async (endpoint, data = {}) => {
   }
   
   const response = await axios.post(`${SMSPOOL_BASE}${endpoint}`, formData, {
-    headers: { 'Content-Type': 'application/x-www-form-urlencoded' }
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    timeout: 20000,
   });
   return response.data;
 };
@@ -5320,210 +5322,6 @@ app.post('/api/sms/price', auth, async (req, res) => {
 });
 
 // Order a virtual number
-app.post('/api/sms/order', auth, transactionLimiter, async (req, res) => {
-  try {
-    const { service, country, service_name, country_name } = req.body;
-    
-    if (!service || !country) {
-      return res.status(400).json({ error: 'Service and country are required' });
-    }
-    
-    const settings = await getSystemStatus();
-    if (settings.sms_enabled === false) {
-      return res.status(503).json({ error: 'Virtual numbers service is currently disabled' });
-    }
-    
-    // Get price first
-    const priceData = await smsPoolRequest('/request/price', { service, country });
-    if (!priceData.price && priceData.price !== 0) {
-      return res.status(404).json({ error: 'Price not available for this combination' });
-    }
-    
-    const priceUsd = parseFloat(priceData.price) || 0;
-    const markup = parseFloat(settings.sms_markup_percent) || 30;
-    const exchangeRate = parseFloat(settings.exchange_rate_ngn_usd) || 1600;
-    const priceWithMarkup = priceUsd * (1 + markup / 100);
-    const priceNgn = Math.ceil(priceWithMarkup * exchangeRate);
-    const profit = priceNgn - (priceUsd * exchangeRate);
-    
-    // Check user balance
-    if (parseFloat(req.user.balance) < priceNgn) {
-      return res.status(400).json({ error: 'Insufficient balance', required: priceNgn, balance: req.user.balance });
-    }
-    
-    // Order from SMSPool
-    let orderData;
-    try {
-      orderData = await smsPoolRequest('/purchase/sms', { service, country });
-    } catch (orderErr) {
-      const rawError = orderErr.response?.data?.message || orderErr.response?.data?.error || orderErr.message || 'SMSPool API error';
-      console.error('[SMS] SMSPool order failed:', rawError, orderErr.response?.data);
-      return res.status(400).json({ error: getFriendlyError(rawError) });
-    }
-    
-    // Check for SMSPool error responses
-    if (orderData.success === 0 || orderData.success === false) {
-      const rawError = orderData.message || orderData.error || 'Failed to get number';
-      console.error('[SMS] SMSPool returned error:', rawError);
-      return res.status(400).json({ error: getFriendlyError(rawError) });
-    }
-    
-    if (!orderData.order_id) {
-      const rawError = orderData.message || 'No order ID returned';
-      console.error('[SMS] SMSPool missing order_id:', orderData);
-      return res.status(400).json({ error: getFriendlyError(rawError) });
-    }
-    
-    // Deduct from user balance
-    await pool.query(
-      'UPDATE users SET balance = balance - $1 WHERE id = $2',
-      [priceNgn, req.user.id]
-    );
-    
-    // Save order to database
-    await pool.query(
-      `INSERT INTO sms_orders (user_id, order_id, service_name, country_name, phone_number, cost_usd, cost_ngn, profit, status)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'pending')`,
-      [req.user.id, orderData.order_id, service_name || service, country_name || country, orderData.phonenumber || orderData.number, priceUsd, priceNgn, profit]
-    );
-    
-    // Log transaction
-    await pool.query(
-      `INSERT INTO transactions (user_id, type, category, amount, status, reference, description, balance_before, balance_after, profit)
-       VALUES ($1, 'debit', 'sms', $2, 'success', $3, $4, $5, $6, $7)`,
-      [req.user.id, priceNgn, `SMS-${orderData.order_id}`, `Virtual number: ${service_name || service} - ${country_name || country}`, req.user.balance, parseFloat(req.user.balance) - priceNgn, profit]
-    );
-    
-    console.log(`[SMS] User ${req.user.id} ordered ${service_name} number for ${country_name}: ${orderData.phonenumber}`);
-    
-    res.json({
-      success: true,
-      order_id: orderData.order_id,
-      phone_number: orderData.phonenumber || orderData.number,
-      expires_in: orderData.expiry || 1200, // 20 mins default
-      cost_ngn: priceNgn
-    });
-  } catch (e) {
-    console.error('SMS order error:', e.message, e.response?.data);
-    res.status(500).json({ error: e.response?.data?.message || e.message || 'Failed to order number' });
-  }
-});
-
-// Check SMS status / get code
-app.get('/api/sms/check/:orderId', auth, async (req, res) => {
-  try {
-    const { orderId } = req.params;
-    
-    // Verify order belongs to user
-    const orderResult = await pool.query(
-      'SELECT * FROM sms_orders WHERE order_id = $1 AND user_id = $2',
-      [orderId, req.user.id]
-    );
-    
-    if (orderResult.rows.length === 0) {
-      return res.status(404).json({ error: 'Order not found' });
-    }
-    
-    const localOrder = orderResult.rows[0];
-    
-    // Check with SMSPool
-    const data = await smsPoolRequest('/sms/check', { orderid: orderId });
-    
-    // Log response for debugging
-    console.log(`[SMS CHECK] Order ${orderId}:`, JSON.stringify(data));
-    
-    // Update local record if code received
-    if (data.sms || data.full_code || data.code) {
-      const smsCode = data.full_code || data.sms || data.code;
-      console.log(`[SMS] ✅ Code received for ${orderId}: ${smsCode}`);
-      await pool.query(
-        'UPDATE sms_orders SET sms_code = $1, status = $2, updated_at = NOW() WHERE order_id = $3',
-        [smsCode, 'completed', orderId]
-      );
-    }
-    
-    res.json({
-      status: data.status || localOrder.status,
-      sms: data.full_code || data.sms || data.code || localOrder.sms_code,
-      phone_number: data.phonenumber || localOrder.phone_number,
-      time_left: data.time_left || null,
-      expiry: data.expiry || null
-    });
-  } catch (e) {
-    console.error('SMS check error:', e.message);
-    res.status(500).json({ error: 'Failed to check SMS status' });
-  }
-});
-
-// Cancel SMS order (refund if no code received)
-app.post('/api/sms/cancel/:orderId', auth, async (req, res) => {
-  try {
-    const { orderId } = req.params;
-    
-    // Verify order belongs to user
-    const orderResult = await pool.query(
-      'SELECT * FROM sms_orders WHERE order_id = $1 AND user_id = $2',
-      [orderId, req.user.id]
-    );
-    
-    if (orderResult.rows.length === 0) {
-      return res.status(404).json({ error: 'Order not found' });
-    }
-    
-    const localOrder = orderResult.rows[0];
-    
-    if (localOrder.status === 'completed') {
-      return res.status(400).json({ error: 'Cannot cancel - code was already received' });
-    }
-    
-    if (localOrder.status === 'cancelled') {
-      return res.status(400).json({ error: 'Order already cancelled' });
-    }
-    
-    // Cancel with SMSPool
-    let data;
-    try {
-      data = await smsPoolRequest('/sms/cancel', { orderid: orderId });
-    } catch (cancelErr) {
-      console.error('[SMS] Cancel API error:', cancelErr.response?.data || cancelErr.message);
-      // Still try to refund locally even if SMSPool fails
-      data = { success: 1 };
-    }
-    
-    if (data.success === 1 || data.success === true || data.success === '1') {
-      // Refund user
-      await pool.query(
-        'UPDATE users SET balance = balance + $1 WHERE id = $2',
-        [localOrder.cost_ngn, req.user.id]
-      );
-      
-      // Update order status
-      await pool.query(
-        'UPDATE sms_orders SET status = $1, updated_at = NOW() WHERE order_id = $2',
-        ['cancelled', orderId]
-      );
-      
-      // Log refund transaction
-      const userResult = await pool.query('SELECT balance FROM users WHERE id = $1', [req.user.id]);
-      await pool.query(
-        `INSERT INTO transactions (user_id, type, category, amount, status, reference, description, balance_before, balance_after)
-         VALUES ($1, 'credit', 'refund', $2, 'success', $3, $4, $5, $6)`,
-        [req.user.id, localOrder.cost_ngn, `SMS-REFUND-${orderId}`, `Refund: Virtual number cancelled`, parseFloat(userResult.rows[0].balance) - localOrder.cost_ngn, userResult.rows[0].balance]
-      );
-      
-      console.log(`[SMS] User ${req.user.id} cancelled order ${orderId}, refunded ₦${localOrder.cost_ngn}`);
-      
-      res.json({ success: true, refunded: localOrder.cost_ngn });
-    } else {
-      console.error('[SMS] Cancel failed:', data);
-      res.status(400).json({ error: 'Unable to cancel. Please try again or contact support.' });
-    }
-  } catch (e) {
-    console.error('SMS cancel error:', e.message);
-    res.status(500).json({ error: 'Unable to cancel order. Please try again.' });
-  }
-});
-
 // Get user's active SMS orders
 app.get('/api/sms/active', auth, async (req, res) => {
   try {
@@ -5580,7 +5378,7 @@ app.get('/api/admin/sms/orders', adminAuth, async (req, res) => {
 // 5SIM VIRTUAL NUMBERS PRO ENDPOINTS
 // ===========================================
 
-const FIVESIM_BASE = 'https://5sim.net';
+const FIVESIM_BASE = process.env.FIVESIM_BASE_URL || 'https://5sim.net';
 
 // 5sim API helper (authenticated)
 const fivesimRequest = async (endpoint) => {
@@ -5700,90 +5498,32 @@ app.post('/api/sms-pro/price', auth, async (req, res) => {
 });
 
 // Order a virtual number from 5sim
-app.post('/api/sms-pro/order', auth, transactionLimiter, async (req, res) => {
-  try {
-    const { service, country, service_name, country_name } = req.body;
-    if (!service || !country) return res.status(400).json({ error: 'Service and country are required' });
-    const settings = await getSystemStatus();
-    if (settings.sms_pro_enabled === false) return res.status(503).json({ error: 'Virtual Numbers Pro is currently disabled' });
-    // Get price
-    let priceData;
-    try { priceData = await fivesimGuestRequest(`/v1/guest/prices?country=${country}&product=${service}`); }
-    catch (apiErr) { return res.status(400).json({ error: 'Unable to verify price. Please try again.' }); }
-    const countryPrices = priceData[country];
-    if (!countryPrices || !countryPrices[service]) return res.status(404).json({ error: 'Service not available for this country' });
-    let cheapestPrice = Infinity;
-    for (const [, info] of Object.entries(countryPrices[service])) { if (info.count > 0 && info.cost < cheapestPrice) cheapestPrice = info.cost; }
-    if (cheapestPrice === Infinity) return res.status(404).json({ error: 'No numbers available right now. Try another country.' });
-    const { priceNgn, priceUsd, profit } = calculateProPrice(cheapestPrice, settings);
-    // Check balance
-    if (parseFloat(req.user.balance) < priceNgn) return res.status(400).json({ error: 'Insufficient balance', required: priceNgn, balance: req.user.balance });
-    // Buy from 5sim
-    let orderData;
-    try { orderData = await fivesimRequest(`/v1/user/buy/activation/${country}/any/${service}`); }
-    catch (orderErr) { const rawError = orderErr.response?.data || orderErr.message; console.error('[SMS-PRO] 5sim order failed:', rawError); return res.status(400).json({ error: getFivesimFriendlyError(rawError) }); }
-    if (!orderData.id) { console.error('[SMS-PRO] 5sim missing order id:', orderData); return res.status(400).json({ error: 'Failed to get number. Please try again.' }); }
-    // Deduct balance
-    await pool.query('UPDATE users SET balance = balance - $1 WHERE id = $2', [priceNgn, req.user.id]);
-    const orderId = `5sim_${orderData.id}`;
-    // Save order
-    await pool.query(`INSERT INTO sms_orders (user_id, order_id, service_name, country_name, phone_number, cost_usd, cost_ngn, profit, status, provider) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'pending', 'fivesim')`, [req.user.id, orderId, service_name || service, country_name || country, orderData.phone, priceUsd, priceNgn, profit]);
-    // Log transaction
-    await pool.query(`INSERT INTO transactions (user_id, type, category, amount, status, reference, description, balance_before, balance_after, profit) VALUES ($1, 'debit', 'sms-pro', $2, 'success', $3, $4, $5, $6, $7)`, [req.user.id, priceNgn, `SMSPRO-${orderId}`, `Virtual Number Pro: ${service_name || service} - ${country_name || country}`, req.user.balance, parseFloat(req.user.balance) - priceNgn, profit]);
-    console.log(`[SMS-PRO] User ${req.user.id} ordered ${service_name || service} number for ${country_name || country}: ${orderData.phone}`);
-    res.json({ success: true, order_id: orderId, fivesim_id: orderData.id, phone_number: orderData.phone, expires_in: 900, cost_ngn: priceNgn });
-  } catch (e) { console.error('SMS-PRO order error:', e.message, e.response?.data); res.status(500).json({ error: e.response?.data?.message || e.message || 'Failed to order number' }); }
-});
-
-// Check SMS status from 5sim
-app.get('/api/sms-pro/check/:orderId', auth, async (req, res) => {
-  try {
-    const { orderId } = req.params;
-    const fivesimId = orderId.replace('5sim_', '');
-    const orderResult = await pool.query('SELECT * FROM sms_orders WHERE order_id = $1 AND user_id = $2', [orderId, req.user.id]);
-    if (orderResult.rows.length === 0) return res.status(404).json({ error: 'Order not found' });
-    const localOrder = orderResult.rows[0];
-    let data;
-    try { data = await fivesimRequest(`/v1/user/check/${fivesimId}`); }
-    catch (checkErr) { return res.json({ status: localOrder.status, sms: localOrder.sms_code, phone_number: localOrder.phone_number, time_left: null }); }
-    console.log(`[SMS-PRO CHECK] Order ${orderId}: status=${data.status}, sms=${data.sms?.length || 0} messages`);
-    let smsCode = null;
-    if (data.sms && data.sms.length > 0) { const latestSms = data.sms[data.sms.length - 1]; smsCode = latestSms.code || latestSms.text || null; }
-    if (smsCode) {
-      console.log(`[SMS-PRO] ✅ Code received for ${orderId}: ${smsCode}`);
-      await pool.query('UPDATE sms_orders SET sms_code = $1, status = $2, updated_at = NOW() WHERE order_id = $3', [smsCode, 'completed', orderId]);
-      try { await fivesimRequest(`/v1/user/finish/${fivesimId}`); } catch (e) {}
-    }
-    if (['TIMEOUT', 'CANCELED', 'BANNED'].includes(data.status) && !smsCode) {
-      const newStatus = data.status === 'TIMEOUT' ? 'expired' : data.status === 'CANCELED' ? 'cancelled' : 'failed';
-      await pool.query('UPDATE sms_orders SET status = $1, updated_at = NOW() WHERE order_id = $2', [newStatus, orderId]);
-    }
-    let timeLeft = null;
-    if (data.expires) { timeLeft = Math.max(0, Math.floor((new Date(data.expires).getTime() - Date.now()) / 1000)); }
-    res.json({ status: smsCode ? 'completed' : (data.status === 'TIMEOUT' ? 'expired' : data.status === 'CANCELED' ? 'cancelled' : data.status?.toLowerCase() || localOrder.status), sms: smsCode || localOrder.sms_code, phone_number: data.phone || localOrder.phone_number, time_left: timeLeft, expiry: data.expires });
-  } catch (e) { console.error('SMS-PRO check error:', e.message); res.status(500).json({ error: 'Failed to check SMS status' }); }
-});
-
-// Cancel 5sim order and refund
-app.post('/api/sms-pro/cancel/:orderId', auth, async (req, res) => {
-  try {
-    const { orderId } = req.params;
-    const fivesimId = orderId.replace('5sim_', '');
-    const orderResult = await pool.query('SELECT * FROM sms_orders WHERE order_id = $1 AND user_id = $2', [orderId, req.user.id]);
-    if (orderResult.rows.length === 0) return res.status(404).json({ error: 'Order not found' });
-    const localOrder = orderResult.rows[0];
-    if (localOrder.status === 'completed') return res.status(400).json({ error: 'Cannot cancel - code was already received' });
-    if (localOrder.status === 'cancelled') return res.status(400).json({ error: 'Order already cancelled' });
-    try { await fivesimRequest(`/v1/user/cancel/${fivesimId}`); }
-    catch (cancelErr) { const rawError = cancelErr.response?.data || cancelErr.message; console.error('[SMS-PRO] Cancel API error:', rawError); if (typeof rawError === 'string' && rawError.toLowerCase().includes('order has sms')) return res.status(400).json({ error: 'Cannot cancel - SMS was already received' }); }
-    // Refund
-    await pool.query('UPDATE users SET balance = balance + $1 WHERE id = $2', [localOrder.cost_ngn, req.user.id]);
-    await pool.query('UPDATE sms_orders SET status = $1, updated_at = NOW() WHERE order_id = $2', ['cancelled', orderId]);
-    const userResult = await pool.query('SELECT balance FROM users WHERE id = $1', [req.user.id]);
-    await pool.query(`INSERT INTO transactions (user_id, type, category, amount, status, reference, description, balance_before, balance_after) VALUES ($1, 'credit', 'refund', $2, 'success', $3, $4, $5, $6)`, [req.user.id, localOrder.cost_ngn, `SMSPRO-REFUND-${orderId}`, `Refund: Virtual Number Pro cancelled`, parseFloat(userResult.rows[0].balance) - localOrder.cost_ngn, userResult.rows[0].balance]);
-    console.log(`[SMS-PRO] User ${req.user.id} cancelled order ${orderId}, refunded ₦${localOrder.cost_ngn}`);
-    res.json({ success: true, refunded: localOrder.cost_ngn });
-  } catch (e) { console.error('SMS-PRO cancel error:', e.message); res.status(500).json({ error: 'Unable to cancel order. Please try again.' }); }
+// Virtual numbers (standard + Pro): orders, code checks and cancels run on the ledger (v2/numbers.js).
+// Money is held first, refunded once at most, and numbers that run out with no code are refunded automatically.
+mountNumbers(app, {
+  pool, auth, limiter: transactionLimiter, getSystemStatus,
+  adapters: { smspool: smsPoolAdapter(smsPoolRequest), fivesim: fiveSimAdapter(fivesimRequest) },
+  prices: {
+    smspool: async (service, country, settings) => {
+      let d; try { d = await smsPoolRequest('/request/price', { service, country }); } catch { return { error: 'Unable to verify price. Please try again.' }; }
+      if (!d || (!d.price && d.price !== 0)) return { error: 'Price not available for this combination', status: 404 };
+      const priceUsd = parseFloat(d.price) || 0;
+      if (!(priceUsd > 0)) return { error: 'Price not available for this combination', status: 404 };
+      const markup = parseFloat(settings.sms_markup_percent) || 30;
+      const rate = parseFloat(settings.exchange_rate_ngn_usd) || 1600;
+      const priceNgn = Math.ceil(priceUsd * (1 + markup / 100) * rate);
+      return { priceNgn, priceUsd, profit: priceNgn - priceUsd * rate, friendly: (m) => getFriendlyError(m) };
+    },
+    fivesim: async (service, country, settings) => {
+      let d; try { d = await fivesimGuestRequest(`/v1/guest/prices?country=${encodeURIComponent(country)}&product=${encodeURIComponent(service)}`); } catch { return { error: 'Unable to verify price. Please try again.' }; }
+      const cp = d?.[country]?.[service];
+      if (!cp) return { error: 'Service not available for this country', status: 404 };
+      let cheapest = Infinity;
+      for (const info of Object.values(cp)) if (info.count > 0 && info.cost < cheapest) cheapest = info.cost;
+      if (cheapest === Infinity) return { error: 'No numbers available right now. Try another country.', status: 404 };
+      return { ...calculateProPrice(cheapest, settings), friendly: (m) => getFivesimFriendlyError(m) };
+    },
+  },
 });
 
 // Get active Pro orders
@@ -7907,6 +7647,7 @@ app.get('/api/v2/admin/providers/health', adminAuth, async (req, res) => {
 initDB().then(async () => {
   try { await initV2(pool); } catch (e) { console.error('⚠️ v2 ledger setup failed (old API still running):', e.message); }
   try { await initStatements(pool); } catch (e) { console.error('⚠️ statements table setup failed:', e.message); }
+  try { await initNumbers(pool); } catch (e) { console.error('⚠️ numbers columns setup failed:', e.message); }
   app.listen(PORT, () => console.log(`\n🚀 Server: http://localhost:${PORT}\n`));
 }).catch(e => {
   console.error('Failed:', e);
