@@ -10,6 +10,9 @@ import crypto from 'crypto';
 import { createClient } from '@supabase/supabase-js';
 import rateLimit from 'express-rate-limit';
 import { mountV2Webhooks, mountV2, initV2 } from './v2/routes.js';
+import { makeProviderCheck } from './v2/providers.js';
+import { makeWiseSub } from './v2/wisesub.js';
+import { mountBills } from './v2/billsRoutes.js';
 
 const app = express();
 
@@ -1590,16 +1593,16 @@ app.get('/api/settings/pricing', async (_, res) => {
     const { rates } = await getExchangeRates();
     
     res.json({ 
-      airtime_markup: pricing.airtime_markup || 2,
-      data_markup: pricing.data_markup || 2,
-      vtu_markup: pricing.airtime_markup || 2, // Backward compatibility
-      kyc_profit: pricing.kyc_profit || 50,
-      electricity_markup: pricing.electricity_markup || 0,
-      cable_markup: pricing.cable_markup || 0,
-      education_markup: pricing.education_markup || 0,
-      giftcard_markup: pricing.giftcard_markup || 5,
-      international_markup: pricing.international_markup || 3,
-      betting_markup: pricing.betting_markup || 0,
+      airtime_markup: pricing.airtime_markup ?? 2,
+      data_markup: pricing.data_markup ?? 2,
+      vtu_markup: pricing.airtime_markup ?? 2, // Backward compatibility
+      kyc_profit: pricing.kyc_profit ?? 50,
+      electricity_markup: pricing.electricity_markup ?? 0,
+      cable_markup: pricing.cable_markup ?? 0,
+      education_markup: pricing.education_markup ?? 0,
+      giftcard_markup: pricing.giftcard_markup ?? 5,
+      international_markup: pricing.international_markup ?? 3,
+      betting_markup: pricing.betting_markup ?? 0,
       usd_to_ngn_rate: rates.NGN || 1600  // Live rate!
     });
   } catch (e) {
@@ -2527,131 +2530,13 @@ app.get('/api/wallet/monnify-status', auth, async (req, res) => {
   }
 });
 
-// ===========================================
-// VTU DATA - DancityNG API Integration
-// ===========================================
-const VTU_API_URL = 'https://dancityng.com/api';
-const VTU_API_KEY = process.env.VTU_API_KEY || process.env.DANCITY_API_KEY;
-
-if (VTU_API_KEY) {
-  console.log('✅ VTU API: DancityNG configured');
-} else {
-  console.log('⚠️ VTU API: Not configured (add VTU_API_KEY to .env)');
-}
-
+// Networks (ids used by the app and PAY ENGINE). Bills now run on WiseSub: see v2/billsRoutes.js.
 const NETWORKS = [
   { id: 1, name: 'MTN', code: 'mtn', color: '#FFCC00' },
   { id: 2, name: 'GLO', code: 'glo', color: '#50B651' },
   { id: 3, name: '9mobile', code: '9mobile', color: '#006E53' },
   { id: 4, name: 'Airtel', code: 'airtel', color: '#FF0000' }
 ];
-
-// ===========================================
-// DATA PLANS - Updated: MTN only SME2 + Awoof (tested working)
-// ===========================================
-const DATA_PLANS = {
-  1: [ // MTN - Only SME2 and Awoof Data (TESTED & WORKING)
-    // SME2 Plans - WORKING ✅
-    { id: 'mtn-sme2-1gb', planId: 306, name: '1GB SME2', size: '1GB', price: 650, validity: '30 Days', type: 'SME2' },
-    { id: 'mtn-sme2-2gb', planId: 267, name: '2GB SME2', size: '2GB', price: 1200, validity: '30 Days', type: 'SME2' },
-    { id: 'mtn-sme2-3gb', planId: 268, name: '3GB SME2', size: '3GB', price: 1600, validity: '30 Days', type: 'SME2' },
-    { id: 'mtn-sme2-5gb', planId: 269, name: '5GB SME2', size: '5GB', price: 2500, validity: '30 Days', type: 'SME2' },
-    
-    // Awoof Data Plans - WORKING ✅
-    { id: 'mtn-awoof-1gb', planId: 290, name: '1GB Awoof', size: '1GB', price: 500, validity: '1 Day', type: 'Awoof Data' },
-    { id: 'mtn-awoof-3.2gb', planId: 292, name: '3.2GB Awoof', size: '3.2GB', price: 1000, validity: '2 Days', type: 'Awoof Data' },
-    { id: 'mtn-awoof-6gb', planId: 293, name: '6GB Awoof', size: '6GB', price: 2500, validity: '7 Days', type: 'Awoof Data' },
-    { id: 'mtn-awoof-11gb', planId: 284, name: '11GB Awoof', size: '11GB', price: 3500, validity: '7 Days', type: 'Awoof Data' },
-  ],
-  
-  2: [ // GLO - 11 Plans
-    // Corporate Gifting Plans
-    { id: 'glo-cg-200mb', planId: 243, name: '200MB CG', size: '200MB', price: 88, validity: '30 Days', type: 'Corporate Gifting' },
-    { id: 'glo-cg-500mb', planId: 244, name: '500MB CG', size: '500MB', price: 220, validity: '30 Days', type: 'Corporate Gifting' },
-    { id: 'glo-cg-1gb', planId: 245, name: '1GB CG', size: '1GB', price: 440, validity: '30 Days', type: 'Corporate Gifting' },
-    { id: 'glo-cg-2gb', planId: 246, name: '2GB CG', size: '2GB', price: 880, validity: '30 Days', type: 'Corporate Gifting' },
-    { id: 'glo-cg-3gb', planId: 247, name: '3GB CG', size: '3GB', price: 1320, validity: '30 Days', type: 'Corporate Gifting' },
-    { id: 'glo-cg-5gb', planId: 248, name: '5GB CG', size: '5GB', price: 2200, validity: '30 Days', type: 'Corporate Gifting' },
-    { id: 'glo-cg-10gb', planId: 249, name: '10GB CG', size: '10GB', price: 4400, validity: '30 Days', type: 'Corporate Gifting' },
-    
-    // Gifting (Awoof) Plans
-    { id: 'glo-awoof-750mb', planId: 286, name: '750MB Awoof', size: '750MB', price: 200, validity: '1 Day', type: 'Gifting (Awoof)' },
-    { id: 'glo-awoof-1.5gb', planId: 287, name: '1.5GB Awoof', size: '1.5GB', price: 300, validity: '1 Day', type: 'Gifting (Awoof)' },
-    { id: 'glo-awoof-2.5gb', planId: 288, name: '2.5GB Awoof', size: '2.5GB', price: 500, validity: '2 Days', type: 'Gifting (Awoof)' },
-    { id: 'glo-awoof-10gb', planId: 289, name: '10GB Awoof', size: '10GB', price: 2000, validity: '7 Days', type: 'Gifting (Awoof)' },
-  ],
-  
-  3: [ // 9MOBILE - 6 Plans
-    // SME Plans
-    { id: '9mobile-sme-500mb', planId: 231, name: '500MB SME', size: '500MB', price: 250, validity: '30 Days', type: 'SME' },
-    { id: '9mobile-sme-1gb', planId: 234, name: '1GB SME', size: '1GB', price: 500, validity: '30 Days', type: 'SME' },
-    { id: '9mobile-sme-2gb', planId: 232, name: '2GB SME', size: '2GB', price: 1000, validity: '30 Days', type: 'SME' },
-    { id: '9mobile-sme-3gb', planId: 185, name: '3GB SME', size: '3GB', price: 1500, validity: '30 Days', type: 'SME' },
-    { id: '9mobile-sme-5gb', planId: 230, name: '5GB SME', size: '5GB', price: 2500, validity: '30 Days', type: 'SME' },
-    { id: '9mobile-sme-11gb', planId: 260, name: '11GB SME', size: '11GB', price: 5500, validity: '30 Days', type: 'SME' },
-  ],
-  
-  4: [ // AIRTEL - 9 Plans (with warning notes)
-    // Corporate Gifting Plans
-    { id: 'airtel-cg-150mb', planId: 218, name: '150MB CG', size: '150MB', price: 70, validity: '1 Day', type: 'Corporate Gifting', note: "Don't buy if owing" },
-    { id: 'airtel-cg-300mb', planId: 219, name: '300MB CG', size: '300MB', price: 130, validity: '2 Days', type: 'Corporate Gifting', note: "Don't buy if owing" },
-    { id: 'airtel-cg-600mb', planId: 215, name: '600MB CG', size: '600MB', price: 250, validity: '2 Days', type: 'Corporate Gifting', note: "Don't buy if owing" },
-    { id: 'airtel-cg-1gb-social', planId: 214, name: '1GB Social', size: '1GB', price: 370, validity: '2 Days', type: 'Corporate Gifting', note: 'Social Bundle' },
-    { id: 'airtel-cg-1gb-weekly', planId: 216, name: '1GB Weekly', size: '1GB', price: 800, validity: '7 Days', type: 'Corporate Gifting', note: "Don't buy if owing" },
-    { id: 'airtel-cg-3.5gb', planId: 217, name: '3.5GB CG', size: '3.5GB', price: 1500, validity: '7 Days', type: 'Corporate Gifting', note: "Don't buy if owing" },
-    { id: 'airtel-cg-4gb', planId: 242, name: '4GB CG', size: '4GB', price: 2500, validity: '30 Days', type: 'Corporate Gifting' },
-    { id: 'airtel-cg-10gb', planId: 237, name: '10GB CG', size: '10GB', price: 3300, validity: '30 Days', type: 'Corporate Gifting', note: "Don't buy if owing" },
-    { id: 'airtel-cg-20gb', planId: 241, name: '20GB CG', size: '20GB', price: 18000, validity: '30 Days', type: 'Corporate Gifting' },
-  ]
-};
-
-// DancityNG Disco IDs for Electricity
-const DISCOS = [
-  { id: 1, name: 'Ikeja Electric', code: 'ikeja' },
-  { id: 2, name: 'Eko Electric', code: 'eko' },
-  { id: 3, name: 'Abuja Electric', code: 'abuja' },
-  { id: 4, name: 'Kano Electric', code: 'kano' },
-  { id: 5, name: 'Enugu Electric', code: 'enugu' },
-  { id: 6, name: 'Port Harcourt Electric', code: 'portharcourt' },
-  { id: 8, name: 'Kaduna Electric', code: 'kaduna' },
-  { id: 9, name: 'Jos Electric', code: 'jos' },
-  { id: 10, name: 'Benin Electric', code: 'benin' },
-  { id: 11, name: 'Yola Electric', code: 'yola' },
-  { id: 12, name: 'Ibadan Electric', code: 'ibadan' }
-];
-
-// DancityNG Cable Providers
-const CABLE_PROVIDERS = [
-  { id: 1, name: 'GOtv', code: 'gotv' },
-  { id: 2, name: 'DStv', code: 'dstv' },
-  { id: 3, name: 'Startimes', code: 'startimes' }
-];
-
-// DancityNG Cable Plans with their actual plan IDs
-const CABLE_PLANS = {
-  1: [ // GOtv
-    { id: 'gotv-smallie', planId: 34, name: 'GOtv Smallie', price: 1900 },
-    { id: 'gotv-jinja', planId: 16, name: 'GOtv Jinja', price: 3900 },
-    { id: 'gotv-jolli', planId: 17, name: 'GOtv Jolli', price: 5800 },
-    { id: 'gotv-max', planId: 2, name: 'GOtv Max', price: 8500 },
-    { id: 'gotv-supa', planId: 47, name: 'GOtv Supa', price: 11400 }
-  ],
-  2: [ // DStv
-    { id: 'dstv-padi', planId: 20, name: 'DStv Padi', price: 4400 },
-    { id: 'dstv-yanga', planId: 6, name: 'DStv Yanga', price: 6000 },
-    { id: 'dstv-confam', planId: 19, name: 'DStv Confam', price: 11000 },
-    { id: 'dstv-compact', planId: 7, name: 'DStv Compact', price: 19000 },
-    { id: 'dstv-compact-plus', planId: 8, name: 'DStv Compact Plus', price: 30000 },
-    { id: 'dstv-premium', planId: 9, name: 'DStv Premium', price: 44500 }
-  ],
-  3: [ // Startimes
-    { id: 'star-nova', planId: 14, name: 'Nova', price: 1900 },
-    { id: 'star-basic', planId: 12, name: 'Basic', price: 3700 },
-    { id: 'star-smart', planId: 13, name: 'Smart', price: 4700 },
-    { id: 'star-classic', planId: 11, name: 'Classic', price: 5500 },
-    { id: 'star-super', planId: 15, name: 'Super', price: 9000 }
-  ]
-};
 
 // ===========================================
 // VTU AFRICA EDUCATION PINS - WAEC, JAMB, NECO, NABTEB
@@ -2737,459 +2622,16 @@ const KYC_SERVICES = {
 };
 
 // ===========================================
-// VTU ROUTES - DancityNG API
+// VTU ROUTES - airtime, data, electricity, cable (WiseSub)
 // ===========================================
 
 app.get('/api/vtu/networks', (_, res) => res.json({ networks: NETWORKS }));
 
-// Data plans with dynamic markup
-app.get('/api/vtu/data-plans/:networkId', async (req, res) => {
-  try {
-    const pricing = await getPricing();
-    // Use data_markup specifically
-    const markup = (pricing.data_markup || 2) / 100;
-    const plans = DATA_PLANS[parseInt(req.params.networkId)] || [];
-    // Apply markup to each plan price
-    const plansWithMarkup = plans.map(p => ({
-      ...p,
-      price: Math.ceil(p.price * (1 + markup))
-    }));
-    res.json({ plans: plansWithMarkup, markup: pricing.data_markup });
-  } catch (e) {
-    res.json({ plans: DATA_PLANS[parseInt(req.params.networkId)] || [] });
-  }
-});
-
-// Buy Airtime - Real DancityNG API
-app.post('/api/vtu/airtime', auth, transactionLimiter, checkMaintenance, checkPayments, checkService('airtime'), async (req, res) => {
-  try {
-    const { network, phone, amount } = req.body;
-    if (!network || !phone || !amount) return res.status(400).json({ error: 'Missing fields' });
-    if (amount < 50) return res.status(400).json({ error: 'Minimum ₦50' });
-    if (!/^0[789]\d{9}$/.test(phone)) return res.status(400).json({ error: 'Invalid phone number' });
-    
-    const net = NETWORKS.find(n => n.id === parseInt(network));
-    if (!net) return res.status(400).json({ error: 'Invalid network' });
-    
-    // Get pricing and calculate markup
-    const pricing = await getPricing();
-    const markupPercent = pricing.airtime_markup || 0;
-    const baseAmount = parseFloat(amount);
-    const markupAmount = Math.ceil(baseAmount * (markupPercent / 100));
-    const totalAmount = baseAmount + markupAmount;
-    
-    // Check balance (total includes markup)
-    if (parseFloat(req.user.balance) < totalAmount) {
-      return res.status(400).json({ error: `Insufficient balance. You need ₦${totalAmount.toLocaleString()}${markupAmount > 0 ? ` (includes ₦${markupAmount} service fee)` : ''}` });
-    }
-    
-    // Call DancityNG API
-    if (!VTU_API_KEY) {
-      return res.status(400).json({ error: 'VTU API not configured. Add VTU_API_KEY to .env' });
-    }
-    
-    console.log(`\n📱 AIRTIME: ₦${baseAmount} ${net.name} to ${phone} | Markup: ₦${markupAmount} (${markupPercent}%) | Total: ₦${totalAmount}`);
-    
-    try {
-      // Send base amount to API (not markup)
-      const apiRes = await axios.post(`${VTU_API_URL}/topup/`, {
-        network: parseInt(network),
-        amount: parseInt(baseAmount),
-        mobile_number: phone,
-        Ported_number: true,
-        airtime_type: 'VTU'
-      }, {
-        headers: {
-          'Authorization': `Token ${VTU_API_KEY}`,
-          'Content-Type': 'application/json'
-        },
-        timeout: 60000
-      });
-      
-      console.log('📱 DancityNG Response:', JSON.stringify(apiRes.data).substring(0, 200));
-      
-      // Check response - DancityNG returns various status formats
-      const status = (apiRes.data?.Status || apiRes.data?.status || '').toString().toLowerCase();
-      const isSuccess = status === 'successful' || status === 'success' || status === 'true' || status === '1';
-      const balanceDeducted = apiRes.data?.balance_before && apiRes.data?.balance_after && 
-                              parseFloat(apiRes.data.balance_before) > parseFloat(apiRes.data.balance_after);
-      
-      if (isSuccess || balanceDeducted) {
-        // Debit wallet (total amount includes markup, markup is profit)
-        const d = await debitWallet(req.user.id, totalAmount, 'airtime', `${net.name} ₦${baseAmount} to ${phone}`, { 
-          network: net.name, phone, baseAmount, markupAmount,
-          apiRef: apiRes.data?.ident || apiRes.data?.id
-        }, markupAmount);
-        
-        if (!d.success) {
-          console.log('📱 ❌ Wallet debit failed after successful API call');
-          return res.status(400).json({ error: d.error });
-        }
-        
-        await logActivity(req.user.id, 'buy_airtime', req, { network: net.name, phone, amount: totalAmount, profit: markupAmount });
-        
-        console.log(`📱 ✅ Success! Ref: ${d.reference} | Profit: ₦${markupAmount}`);
-        return res.json({ 
-          success: true, 
-          message: `₦${baseAmount} ${net.name} airtime sent to ${phone}`, 
-          reference: d.reference, 
-          newBalance: d.newBalance,
-          phone, amount: totalAmount
-        });
-      } else {
-        console.log('📱 ❌ API failed:', apiRes.data?.message || apiRes.data);
-        return res.status(400).json({ error: apiRes.data?.message || 'Airtime purchase failed' });
-      }
-    } catch (apiErr) {
-      console.error('📱 ❌ API Error:', apiErr.response?.data || apiErr.message);
-      return res.status(400).json({ error: apiErr.response?.data?.message || 'Network error. Try again.' });
-    }
-  } catch (e) {
-    console.error('Airtime error:', e);
-    res.status(500).json({ error: 'Purchase failed' });
-  }
-});
-
-// Buy Data - Real DancityNG API
-app.post('/api/vtu/data', auth, transactionLimiter, checkMaintenance, checkPayments, checkService('data'), async (req, res) => {
-  try {
-    const { network, phone, planId } = req.body;
-    if (!network || !phone || !planId) return res.status(400).json({ error: 'Missing fields' });
-    if (!/^0[789]\d{9}$/.test(phone)) return res.status(400).json({ error: 'Invalid phone number' });
-    
-    const net = NETWORKS.find(n => n.id === parseInt(network));
-    if (!net) return res.status(400).json({ error: 'Invalid network' });
-    
-    const plans = DATA_PLANS[parseInt(network)] || [];
-    const plan = plans.find(p => p.id === planId);
-    if (!plan) return res.status(400).json({ error: 'Invalid plan' });
-    
-    if (!plan.planId) {
-      return res.status(400).json({ error: 'This plan is not available' });
-    }
-    
-    // Get pricing and calculate markup
-    const pricing = await getPricing();
-    const markupPercent = pricing.data_markup || 0;
-    const basePrice = plan.price;
-    const markupAmount = Math.ceil(basePrice * (markupPercent / 100));
-    const totalPrice = basePrice + markupAmount;
-    
-    // Check balance (total includes markup)
-    if (parseFloat(req.user.balance) < totalPrice) {
-      return res.status(400).json({ error: `Insufficient balance. Need ₦${totalPrice.toLocaleString()}${markupAmount > 0 ? ` (includes ₦${markupAmount} service fee)` : ''}` });
-    }
-    
-    // Call DancityNG API
-    if (!VTU_API_KEY) {
-      return res.status(400).json({ error: 'VTU API not configured. Add VTU_API_KEY to .env' });
-    }
-    
-    console.log(`\n📶 DATA: ${plan.size} ${net.name} to ${phone} | Base: ₦${basePrice} | Markup: ₦${markupAmount} (${markupPercent}%) | Total: ₦${totalPrice}`);
-    
-    try {
-      const apiRes = await axios.post(`${VTU_API_URL}/data/`, {
-        network: parseInt(network),
-        mobile_number: phone,
-        plan: plan.planId,
-        Ported_number: true
-      }, {
-        headers: {
-          'Authorization': `Token ${VTU_API_KEY}`,
-          'Content-Type': 'application/json'
-        },
-        timeout: 60000
-      });
-      
-      console.log('📶 DancityNG Response:', JSON.stringify(apiRes.data).substring(0, 200));
-      
-      // Check response - DancityNG returns various status formats
-      const status = (apiRes.data?.Status || apiRes.data?.status || '').toString().toLowerCase();
-      const isSuccess = status === 'successful' || status === 'success' || status === 'true' || status === '1';
-      const balanceDeducted = apiRes.data?.balance_before && apiRes.data?.balance_after && 
-                              parseFloat(apiRes.data.balance_before) > parseFloat(apiRes.data.balance_after);
-      
-      if (isSuccess || balanceDeducted) {
-        // Debit wallet (total price includes markup, markup is profit)
-        const d = await debitWallet(req.user.id, totalPrice, 'data', `${net.name} ${plan.size} to ${phone}`, { 
-          network: net.name, phone, plan: plan.name, basePrice, markupAmount,
-          apiRef: apiRes.data?.ident || apiRes.data?.id
-        }, markupAmount);
-        
-        if (!d.success) {
-          console.log('📶 ❌ Wallet debit failed after successful API call');
-          return res.status(400).json({ error: d.error });
-        }
-        
-        await logActivity(req.user.id, 'buy_data', req, { network: net.name, phone, plan: plan.name, amount: totalPrice, profit: markupAmount });
-        
-        console.log(`📶 ✅ Success! Ref: ${d.reference} | Profit: ₦${markupAmount}`);
-        return res.json({ 
-          success: true, 
-          message: `${net.name} ${plan.size} data sent to ${phone}`, 
-          reference: d.reference, 
-          newBalance: d.newBalance,
-          phone, plan: plan.name, amount: totalPrice
-        });
-      } else {
-        console.log('📶 ❌ API failed:', apiRes.data?.message || apiRes.data);
-        return res.status(400).json({ error: apiRes.data?.message || 'Data purchase failed' });
-      }
-    } catch (apiErr) {
-      console.error('📶 ❌ API Error:', apiErr.response?.data || apiErr.message);
-      return res.status(400).json({ error: apiErr.response?.data?.message || 'Network error. Try again.' });
-    }
-  } catch (e) {
-    console.error('Data error:', e);
-    res.status(500).json({ error: 'Purchase failed' });
-  }
-});
-
-// Bills - Electricity with DancityNG
-app.get('/api/bills/electricity/discos', (_, res) => res.json({ discos: DISCOS }));
-
-// Verify meter number - DancityNG may not have this endpoint, so we'll skip real verification
-app.post('/api/bills/electricity/verify', auth, async (req, res) => {
-  try {
-    const { disco, meterNumber, meterType } = req.body;
-    if (!disco || !meterNumber) return res.status(400).json({ error: 'Missing fields' });
-    
-    const dis = DISCOS.find(d => d.id === parseInt(disco));
-    if (!dis) return res.status(400).json({ error: 'Invalid disco' });
-    
-    // Note: DancityNG doesn't have a separate meter validation endpoint
-    // Payment will validate the meter automatically
-    console.log(`\n⚡ Meter verification request: ${meterNumber} (${dis.name})`);
-    
-    return res.json({ 
-      verified: true, 
-      customerName: 'Customer',
-      address: '',
-      disco: dis.name, 
-      meterNumber,
-      note: 'Meter will be validated during payment'
-    });
-  } catch (e) {
-    res.status(500).json({ error: 'Verification failed' });
-  }
-});
-
-// Pay electricity bill - DancityNG API
-app.post('/api/bills/electricity/pay', auth, transactionLimiter, checkMaintenance, checkPayments, checkService('electricity'), async (req, res) => {
-  try {
-    const { disco, meterNumber, amount, meterType } = req.body;
-    if (!disco || !meterNumber || !amount) return res.status(400).json({ error: 'Missing fields' });
-    if (amount < 500) return res.status(400).json({ error: 'Minimum ₦500' });
-    
-    const dis = DISCOS.find(d => d.id === parseInt(disco));
-    if (!dis) return res.status(400).json({ error: 'Invalid disco' });
-    
-    // Get pricing and calculate markup
-    const pricing = await getPricing();
-    const markupPercent = pricing.electricity_markup || 0;
-    const baseAmount = parseFloat(amount);
-    const markupAmount = Math.ceil(baseAmount * (markupPercent / 100));
-    const totalAmount = baseAmount + markupAmount;
-    
-    if (parseFloat(req.user.balance) < totalAmount) {
-      return res.status(400).json({ error: `Insufficient balance. You need ₦${totalAmount.toLocaleString()} (includes ₦${markupAmount} service fee)` });
-    }
-    
-    if (!VTU_API_KEY) {
-      return res.status(400).json({ error: 'VTU API not configured' });
-    }
-    
-    console.log(`\n⚡ ELECTRICITY PAYMENT REQUEST:`);
-    console.log(`⚡ Disco: ${dis.name} (ID: ${disco})`);
-    console.log(`⚡ Meter: ${meterNumber}`);
-    console.log(`⚡ Base Amount: ₦${baseAmount} | Markup: ₦${markupAmount} (${markupPercent}%) | Total: ₦${totalAmount}`);
-    console.log(`⚡ Type: ${meterType === 'postpaid' || meterType === 2 ? 'Postpaid' : 'Prepaid'}`);
-    
-    try {
-      const mType = (meterType === 'postpaid' || meterType === 2) ? 2 : 1; // 1=Prepaid, 2=Postpaid
-      
-      // DancityNG API format - send base amount to API
-      const requestBody = {
-        disco_name: parseInt(disco),
-        amount: parseInt(baseAmount),
-        meter_number: meterNumber,
-        MeterType: mType
-      };
-      
-      console.log('⚡ Request body:', JSON.stringify(requestBody));
-      
-      const apiRes = await axios.post(`${VTU_API_URL}/billpayment/`, requestBody, {
-        headers: {
-          'Authorization': `Token ${VTU_API_KEY}`,
-          'Content-Type': 'application/json'
-        },
-        timeout: 120000
-      });
-      
-      console.log('⚡ DancityNG Response:', JSON.stringify(apiRes.data));
-      
-      // Check response - DancityNG returns various status formats
-      const status = (apiRes.data?.Status || apiRes.data?.status || '').toString().toLowerCase();
-      const isSuccess = status === 'successful' || status === 'success' || status === 'true' || status === '1';
-      const hasToken = apiRes.data?.token || apiRes.data?.Token || apiRes.data?.purchased_code;
-      const balanceDeducted = apiRes.data?.balance_before && apiRes.data?.balance_after && 
-                              parseFloat(apiRes.data.balance_before) > parseFloat(apiRes.data.balance_after);
-      
-      if (isSuccess || hasToken || balanceDeducted) {
-        // Debit total amount (base + markup), record markup as profit
-        const d = await debitWallet(req.user.id, totalAmount, 'electricity', `${dis.name} - ${meterNumber}`, { 
-          disco: dis.name, meterNumber, baseAmount, markupAmount,
-          apiRef: apiRes.data?.ident || apiRes.data?.id || apiRes.data?.requestId
-        }, markupAmount);
-        
-        if (!d.success) return res.status(400).json({ error: d.error });
-        
-        const token = apiRes.data?.token || apiRes.data?.Token || apiRes.data?.purchased_code || 'Check meter for token';
-        
-        console.log(`⚡ ✅ Success! Token: ${token} | Profit: ₦${markupAmount}`);
-        return res.json({ 
-          success: true, 
-          message: 'Electricity payment successful', 
-          reference: d.reference, 
-          token,
-          newBalance: d.newBalance 
-        });
-      } else {
-        console.log('⚡ ❌ Failed:', apiRes.data?.message || apiRes.data?.error);
-        return res.status(400).json({ error: apiRes.data?.message || apiRes.data?.error || 'Payment failed. Please check meter number.' });
-      }
-    } catch (apiErr) {
-      console.error('⚡ ❌ API Error:', apiErr.response?.data || apiErr.message);
-      const errMsg = apiErr.response?.data?.message || apiErr.response?.data?.error || apiErr.message || 'Network error';
-      return res.status(400).json({ error: errMsg });
-    }
-  } catch (e) {
-    console.error('⚡ Server Error:', e);
-    res.status(500).json({ error: 'Payment failed' });
-  }
-});
-
-// Cable TV with DancityNG
-app.get('/api/bills/cable/providers', (_, res) => res.json({ providers: CABLE_PROVIDERS }));
-app.get('/api/bills/cable/plans/:providerId', (req, res) => res.json({ plans: CABLE_PLANS[parseInt(req.params.providerId)] || [] }));
-
-// Verify smartcard/IUC - DancityNG may not have this endpoint
-app.post('/api/bills/cable/verify', auth, async (req, res) => {
-  try {
-    const { provider, smartcardNumber } = req.body;
-    if (!provider || !smartcardNumber) return res.status(400).json({ error: 'Missing fields' });
-    
-    const prov = CABLE_PROVIDERS.find(p => p.id === parseInt(provider));
-    if (!prov) return res.status(400).json({ error: 'Invalid provider' });
-    
-    console.log(`\n📺 IUC verification request: ${smartcardNumber} (${prov.name})`);
-    
-    // Note: DancityNG doesn't have a separate IUC validation endpoint
-    // Payment will validate the smartcard automatically
-    return res.json({ 
-      verified: true, 
-      customerName: 'Customer',
-      provider: prov.name, 
-      smartcardNumber,
-      note: 'Smartcard will be validated during subscription'
-    });
-  } catch (e) {
-    res.status(500).json({ error: 'Verification failed' });
-  }
-});
-
-// Pay cable subscription - DancityNG API
-app.post('/api/bills/cable/pay', auth, checkMaintenance, checkPayments, checkService('cable'), async (req, res) => {
-  try {
-    const { provider, smartcardNumber, planId } = req.body;
-    if (!provider || !smartcardNumber || !planId) return res.status(400).json({ error: 'Missing fields' });
-    
-    const prov = CABLE_PROVIDERS.find(p => p.id === parseInt(provider));
-    if (!prov) return res.status(400).json({ error: 'Invalid provider' });
-    
-    const plans = CABLE_PLANS[parseInt(provider)] || [];
-    const plan = plans.find(p => p.id === planId);
-    if (!plan) return res.status(400).json({ error: 'Invalid plan' });
-    
-    // Get pricing and calculate markup
-    const pricing = await getPricing();
-    const markupPercent = pricing.cable_markup || 0;
-    const basePrice = plan.price;
-    const markupAmount = Math.ceil(basePrice * (markupPercent / 100));
-    const totalPrice = basePrice + markupAmount;
-    
-    if (parseFloat(req.user.balance) < totalPrice) {
-      return res.status(400).json({ error: `Insufficient balance. Need ₦${totalPrice.toLocaleString()}${markupAmount > 0 ? ` (includes ₦${markupAmount} service fee)` : ''}` });
-    }
-    
-    if (!VTU_API_KEY) {
-      return res.status(400).json({ error: 'VTU API not configured' });
-    }
-    
-    console.log(`\n📺 CABLE SUBSCRIPTION REQUEST:`);
-    console.log(`📺 Provider: ${prov.name} (ID: ${provider})`);
-    console.log(`📺 Plan: ${plan.name} (Plan ID: ${plan.planId})`);
-    console.log(`📺 Smartcard: ${smartcardNumber}`);
-    console.log(`📺 Base Price: ₦${basePrice} | Markup: ₦${markupAmount} (${markupPercent}%) | Total: ₦${totalPrice}`);
-    
-    try {
-      // DancityNG API format as per documentation
-      const requestBody = {
-        cablename: parseInt(provider),
-        cableplan: plan.planId,
-        smart_card_number: smartcardNumber
-      };
-      
-      console.log('📺 Request body:', JSON.stringify(requestBody));
-      
-      const apiRes = await axios.post(`${VTU_API_URL}/cablesub/`, requestBody, {
-        headers: {
-          'Authorization': `Token ${VTU_API_KEY}`,
-          'Content-Type': 'application/json'
-        },
-        timeout: 120000
-      });
-      
-      console.log('📺 DancityNG Response:', JSON.stringify(apiRes.data));
-      
-      // Check response - DancityNG returns various status formats
-      const status = (apiRes.data?.Status || apiRes.data?.status || '').toString().toLowerCase();
-      const isSuccess = status === 'successful' || status === 'success' || status === 'true' || status === '1';
-      const balanceDeducted = apiRes.data?.balance_before && apiRes.data?.balance_after && 
-                              parseFloat(apiRes.data.balance_before) > parseFloat(apiRes.data.balance_after);
-      
-      if (isSuccess || balanceDeducted) {
-        // Debit total price (base + markup), record markup as profit
-        const d = await debitWallet(req.user.id, totalPrice, 'cable', `${prov.name} ${plan.name} - ${smartcardNumber}`, { 
-          provider: prov.name, plan: plan.name, smartcardNumber, basePrice, markupAmount,
-          apiRef: apiRes.data?.ident || apiRes.data?.id || apiRes.data?.requestId
-        }, markupAmount);
-        
-        if (!d.success) return res.status(400).json({ error: d.error });
-        
-        console.log(`📺 ✅ Success! Ref: ${d.reference} | Profit: ₦${markupAmount}`);
-        return res.json({ 
-          success: true, 
-          message: `${prov.name} ${plan.name} activated`, 
-          reference: d.reference,
-          plan: plan.name,
-          amount: totalPrice,
-          newBalance: d.newBalance 
-        });
-      } else {
-        console.log('📺 ❌ Failed:', apiRes.data?.message || apiRes.data?.error);
-        return res.status(400).json({ error: apiRes.data?.message || apiRes.data?.error || 'Subscription failed. Please check smartcard number.' });
-      }
-    } catch (apiErr) {
-      console.error('📺 ❌ API Error:', apiErr.response?.data || apiErr.message);
-      const errMsg = apiErr.response?.data?.message || apiErr.response?.data?.error || apiErr.message || 'Network error';
-      return res.status(400).json({ error: errMsg });
-    }
-  } catch (e) {
-    console.error('📺 Server Error:', e);
-    res.status(500).json({ error: 'Payment failed' });
-  }
-});
+// Airtime, data, electricity and cable TV: WiseSub via the ledger order engine (v2/billsRoutes.js).
+// Money is taken first; definite failures are refunded at once; unclear ones are settled by a status check.
+const wisesub = makeWiseSub({ axios, apiKey: process.env.WISESUB_API_KEY, apiSecret: process.env.WISESUB_API_SECRET, env: process.env.WISESUB_ENV || 'test', ...(process.env.WISESUB_BASE_URL ? { base: process.env.WISESUB_BASE_URL } : {}) });
+console.log(`[CONFIG] WiseSub: ${wisesub.configured ? `configured (${wisesub.env})` : 'NOT SET'}`);
+const bills = mountBills(app, { pool, auth, adminAuth, limiter: transactionLimiter, checkMaintenance, checkPayments, checkService, getPricing, ws: wisesub, logActivity });
 
 // ===========================================
 // EDUCATION ROUTES - VTPass
@@ -4732,6 +4174,7 @@ app.post('/api/ai/chat', auth, async (req, res) => {
       }
     } catch (e) {}
     
+    const planGuide = await bills.planGuide().catch(() => 'DATA PLANS: unavailable right now.');
     const systemPrompt = `🚨🚨🚨 ABSOLUTE RULE #1 - NEVER VIOLATE THIS 🚨🚨🚨
 
 WHEN USER SAYS ANYTHING LIKE:
@@ -4745,7 +4188,7 @@ NEVER say "go to Data page" or "I'll take you there" for data!
 NEVER redirect when user wants to BUY!
 
 ✅ CORRECT RESPONSE FORMAT:
-"Sharp sharp! Getting your 1GB MTN data now... ###ACTION###{"type":"data","network":1,"phone":"08012345678","planId":"mtn-cg-1gb"}###"
+"Sharp sharp! Getting your 1GB MTN data now... ###ACTION###{"type":"data","network":1,"phone":"08012345678","planId":"<exact planId from the list below>"}###"
 
 ❌ FORBIDDEN (will cause bugs):
 "For data bundles, please use the Data page..."
@@ -4928,80 +4371,9 @@ For buying airtime (when you have ALL details):
 Network IDs: 1=MTN, 2=GLO, 3=9mobile, 4=Airtel
 
 For buying data (when you have ALL details):
-###ACTION###{"type":"data","network":1,"phone":"08012345678","planId":"mtn-cg-1gb"}###
+###ACTION###{"type":"data","network":1,"phone":"08012345678","planId":"<exact planId from the list below>"}###
 
-AVAILABLE DATA PLANS - USE EXACT planId VALUES:
-
-🟡 MTN (network=1) - 31 Plans Available:
-SMALL DATA (under 1GB):
-- planId: "mtn-gift-230mb" → 230MB ₦200 (1 day)
-- planId: "mtn-dc-750mb" → 750MB ₦205 (7 days) ✨ CHEAPEST FOR ~500MB
-- planId: "mtn-gift-750mb" → 750MB ₦450 (3 days)
-
-1GB OPTIONS (cheapest to most expensive):
-- planId: "mtn-cg-1gb" → 1GB ₦250 (30 days) ✨ BEST VALUE
-- planId: "mtn-dc-1gb" → 1GB ₦255 (7 days)
-- planId: "mtn-awoof-1gb" → 1GB ₦500 (1 day)
-- planId: "mtn-gift-1gb-1d" → 1GB ₦500 (1 day)
-- planId: "mtn-sme-1gb" → 1GB ₦650 (30 days)
-
-2GB OPTIONS:
-- planId: "mtn-dc-2gb" → 2GB ₦510 (30 days)
-- planId: "mtn-cg-2gb" → 2GB ₦550 (30 days) ✨ BEST VALUE
-- planId: "mtn-gift-2gb-2d" → 2GB ₦750 (2 days)
-- planId: "mtn-sme2-2gb" → 2GB ₦1200 (30 days)
-- planId: "mtn-sme-2gb" → 2GB ₦1400 (30 days)
-
-3GB+ OPTIONS:
-- planId: "mtn-dc-3gb" → 3GB ₦690 (30 days) ✨ BEST VALUE
-- planId: "mtn-awoof-3.2gb" → 3.2GB ₦1000 (2 days)
-- planId: "mtn-sme-5gb" → 5GB ₦2500 (30 days)
-- planId: "mtn-awoof-6gb" → 6GB ₦2500 (7 days)
-- planId: "mtn-awoof-11gb" → 11GB ₦3500 (7 days)
-
-🟢 GLO (network=2):
-- planId: "glo-cg-200mb" → 200MB ₦88 (30 days) ✨ CHEAPEST
-- planId: "glo-awoof-750mb" → 750MB ₦200 (1 day)
-- planId: "glo-cg-500mb" → 500MB ₦220 (30 days)
-- planId: "glo-awoof-1.5gb" → 1.5GB ₦300 (1 day)
-- planId: "glo-cg-1gb" → 1GB ₦440 (30 days) ✨ BEST 1GB VALUE
-- planId: "glo-awoof-2.5gb" → 2.5GB ₦500 (2 days)
-- planId: "glo-cg-2gb" → 2GB ₦880 (30 days)
-- planId: "glo-cg-3gb" → 3GB ₦1320 (30 days)
-- planId: "glo-awoof-10gb" → 10GB ₦2000 (7 days) ✨ CHEAPEST 10GB
-- planId: "glo-cg-5gb" → 5GB ₦2200 (30 days)
-- planId: "glo-cg-10gb" → 10GB ₦4400 (30 days)
-
-🔵 9MOBILE (network=3):
-- planId: "9mobile-sme-500mb" → 500MB ₦250 (30 days)
-- planId: "9mobile-sme-1gb" → 1GB ₦500 (30 days)
-- planId: "9mobile-sme-2gb" → 2GB ₦1000 (30 days)
-- planId: "9mobile-sme-3gb" → 3GB ₦1500 (30 days)
-- planId: "9mobile-sme-5gb" → 5GB ₦2500 (30 days)
-- planId: "9mobile-sme-11gb" → 11GB ₦5500 (30 days)
-
-🔴 AIRTEL (network=4):
-- planId: "airtel-cg-150mb" → 150MB ₦70 (1 day)
-- planId: "airtel-cg-300mb" → 300MB ₦130 (2 days)
-- planId: "airtel-cg-600mb" → 600MB ₦250 (2 days)
-- planId: "airtel-cg-1gb-social" → 1GB Social ₦370 (2 days)
-- planId: "airtel-cg-1gb-weekly" → 1GB ₦800 (7 days)
-- planId: "airtel-cg-3.5gb" → 3.5GB ₦1500 (7 days)
-- planId: "airtel-cg-4gb" → 4GB ₦2500 (30 days)
-- planId: "airtel-cg-10gb" → 10GB ₦3300 (30 days)
-- planId: "airtel-cg-20gb" → 20GB ₦18000 (30 days)
-
-⚠️ SIZE MATCHING RULES - VERY IMPORTANT:
-- MTN has NO 500MB plan! If user asks for "500MB MTN", offer "750MB MTN for ₦205" instead
-- Always pick the CHEAPEST option for the size requested
-- If exact size unavailable, offer the closest LARGER size
-
-EXAMPLES:
-- "500MB MTN 09012345678" → Use planId: "mtn-dc-750mb" (750MB ₦205 - closest to 500MB!)
-- "1GB MTN 09012345678" → Use planId: "mtn-cg-1gb" (₦250, cheapest 1GB!)
-- "500MB GLO 08031234567" → Use planId: "glo-cg-500mb" (exact match!)
-- "2GB 9mobile 08091234567" → Use planId: "9mobile-sme-2gb"
-- "1GB Airtel 08011234567" → Use planId: "airtel-cg-1gb-weekly" (₦800)
+${planGuide}
 
 ══════════════════════════════════════════
 💡 REMEMBER
@@ -5156,249 +4528,38 @@ app.post('/api/ai/execute', auth, async (req, res) => {
     }
     
     // ═══════════════════════════════════════════
-    // AIRTIME via DancityNG
+    // AIRTIME + DATA: placed through the same endpoints as the app (money first, refunds, retry-safe)
     // ═══════════════════════════════════════════
-    if (action.type === 'airtime') {
-      const { network, phone, amount } = action;
-      if (!network || !phone || !amount) return res.json({ success: false, message: 'Missing airtime details. I need network, phone number, and amount!' });
-      
-      const net = NETWORKS.find(n => n.id === parseInt(network));
-      if (!net) return res.json({ success: false, message: 'Invalid network selected' });
-      
-      const airtimeAmount = parseFloat(amount);
-      if (airtimeAmount < 50) return res.json({ success: false, message: 'Minimum airtime is ₦50' });
-      
-      if (parseFloat(user.balance) < airtimeAmount) {
-        return res.json({ success: false, message: `Insufficient balance! You have ₦${parseFloat(user.balance).toLocaleString()} but need ₦${airtimeAmount.toLocaleString()}. Fund your wallet first! 💳` });
+    if (action.type === 'airtime' || action.type === 'data') {
+      const isAir = action.type === 'airtime';
+      if (!action.network || !action.phone || (isAir ? !action.amount : !action.planId)) {
+        return res.json({ success: false, message: isAir ? 'I need the network, phone number and amount.' : 'I need the network, phone number and data plan.' });
       }
-      
-      if (!VTU_API_KEY) {
-        return res.json({ success: false, message: 'VTU service is not configured. Contact support!' });
-      }
-      
-      console.log(`📱 AI AIRTIME: ₦${airtimeAmount} ${net.name} to ${phone}`);
-      
-      try {
-        const apiRes = await axios.post(`${VTU_API_URL}/topup/`, {
-          network: parseInt(network),
-          amount: parseInt(airtimeAmount),
-          mobile_number: phone,
-          Ported_number: true,
-          airtime_type: 'VTU'
-        }, {
-          headers: { 'Authorization': `Token ${VTU_API_KEY}`, 'Content-Type': 'application/json' },
-          timeout: 60000
-        });
-        
-        console.log('📱 API Response:', JSON.stringify(apiRes.data).substring(0, 150));
-        
-        if (apiRes.data?.Status === 'successful' || apiRes.data?.status === 'success') {
-          const d = await debitWallet(user.id, airtimeAmount, 'airtime', `${net.name} ₦${airtimeAmount} to ${phone} (via PAY ENGINE)`, { ...action, source: 'ai' });
-          if (!d.success) return res.json({ success: false, message: d.error });
-          
-          await logActivity(user.id, 'ai_airtime', req, { network: net.name, phone, amount: airtimeAmount });
-          
-          console.log(`📱 ✅ AI Airtime success!`);
-          return res.json({ 
-            success: true, 
-            message: `✅ Done! ₦${airtimeAmount.toLocaleString()} ${net.name} airtime sent to ${phone}! Your new balance is ₦${d.newBalance.toLocaleString()} 🎉`, 
-            newBalance: d.newBalance 
-          });
-        } else {
-          console.log('📱 ❌ Failed:', apiRes.data?.message);
-          return res.json({ success: false, message: apiRes.data?.message || 'Airtime purchase failed. Try again!' });
+      let body = { network: action.network, phone: String(action.phone).replace(/\D/g, '').replace(/^234/, '0'), amount: action.amount };
+      if (!isAir) {
+        const plan = await bills.findPlan(action.network, action.planId);
+        if (!plan) {
+          const some = (await bills.plansFor(action.network)).slice(0, 6).map((p) => `${p.size} ₦${p.price}${p.validity ? ` (${p.validity})` : ''}`).join(', ');
+          return res.json({ success: false, message: some ? `I couldn't find that plan. Available: ${some}. Which one?` : 'Data plans are unavailable right now. Please try again shortly.' });
         }
-      } catch (apiErr) {
-        console.error('📱 ❌ API Error:', apiErr.response?.data || apiErr.message);
-        return res.json({ success: false, message: 'Network error. Please try again!' });
+        body = { network: action.network, phone: body.phone, planId: plan.id };
       }
-    }
-    
-    // ═══════════════════════════════════════════
-    // DATA via DancityNG
-    // ═══════════════════════════════════════════
-if (action.type === 'data') {
-      const { network, phone, planId } = action;
-      console.log(`\n📶 ========== AI DATA PURCHASE ==========`);
-      console.log(`📶 AI DATA REQUEST: network=${network}, phone=${phone}, planId=${planId}`);
-      
-      // Validate required fields
-      if (!network || !phone || !planId) {
-        console.log('📶 Missing details:', { network: !!network, phone: !!phone, planId: !!planId });
-        return res.json({ success: false, message: 'Missing data details. I need network, phone number, and data plan!' });
-      }
-      
-      // Validate and clean phone number format
-      let cleanPhone = String(phone).trim();
-      if (cleanPhone.startsWith('234')) {
-        cleanPhone = '0' + cleanPhone.slice(3);
-      }
-      // Remove any spaces or dashes
-      cleanPhone = cleanPhone.replace(/[\s\-]/g, '');
-      
-      if (!/^0[789]\d{9}$/.test(cleanPhone)) {
-        console.log('📶 Invalid phone format:', cleanPhone);
-        return res.json({ success: false, message: `Invalid phone number format: ${phone}. Nigerian numbers should be like 08012345678` });
-      }
-      
-      // Find network
-      const net = NETWORKS.find(n => n.id === parseInt(network));
-      if (!net) {
-        console.log('📶 Invalid network:', network);
-        return res.json({ success: false, message: 'Invalid network selected. Use 1=MTN, 2=GLO, 3=9mobile, 4=Airtel' });
-      }
-      
-      // Find plan - try multiple matching strategies
-      const plans = DATA_PLANS[parseInt(network)] || [];
-      console.log(`📶 Searching for planId "${planId}" in ${plans.length} ${net.name} plans`);
-      
-      let plan = plans.find(p => p.id === planId);
-      
-      // Strategy 2: Case-insensitive exact match
-      if (!plan) {
-        plan = plans.find(p => p.id.toLowerCase() === planId.toLowerCase());
-        if (plan) console.log('📶 Found via case-insensitive match');
-      }
-      
-      // Strategy 3: Partial match (handles AI slight variations)
-      if (!plan) {
-        const searchTerm = planId.toLowerCase().replace(/[^a-z0-9]/g, '');
-        plan = plans.find(p => {
-          const planIdNorm = p.id.toLowerCase().replace(/[^a-z0-9]/g, '');
-          return planIdNorm.includes(searchTerm) || searchTerm.includes(planIdNorm);
-        });
-        if (plan) console.log('📶 Found via partial match');
-      }
-      
-      if (!plan) {
-        const availablePlans = plans.slice(0, 6).map(p => `${p.size} (₦${p.price})`).join(', ');
-        console.log(`📶 Plan "${planId}" not found! Available: ${plans.map(p => p.id).join(', ')}`);
-        return res.json({ 
-          success: false, 
-          message: `I couldn't find "${planId}" for ${net.name}. Available: ${availablePlans}. Which size do you want?` 
-        });
-      }
-      
-      console.log(`📶 FOUND: ${plan.id} → ${plan.name} - ${plan.size} @ ₦${plan.price} (DancityNG ID: ${plan.planId})`);
-      
-      // Check if plan has valid DancityNG API ID
-      if (!plan.planId) {
-        console.log('📶 Plan missing DancityNG API ID:', plan);
-        return res.json({ success: false, message: `Sorry, ${plan.size} ${plan.type} is currently unavailable. Try a different plan!` });
-      }
-      
-      // Get pricing with markup (consistent with regular data endpoint)
-      const pricing = await getPricing();
-      const markupPercent = pricing.data_markup || 0;
-      const basePrice = plan.price;
-      const markupAmount = Math.ceil(basePrice * (markupPercent / 100));
-      const totalPrice = basePrice + markupAmount;
-      
-      console.log(`📶 Pricing: Base ₦${basePrice} + ${markupPercent}% markup (₦${markupAmount}) = ₦${totalPrice}`);
-      
-      // Check balance
-      const userBalance = parseFloat(user.balance);
-      if (userBalance < totalPrice) {
-        console.log(`📶 Insufficient balance: Has ₦${userBalance}, needs ₦${totalPrice}`);
-        return res.json({ 
-          success: false, 
-          message: `Insufficient balance! You need ₦${totalPrice.toLocaleString()} but have ₦${userBalance.toLocaleString()}. Fund your wallet first! 💳` 
-        });
-      }
-      
-      // Check VTU API configuration
-      if (!VTU_API_KEY) {
-        console.log('📶 VTU_API_KEY not configured');
-        return res.json({ success: false, message: 'VTU service is not configured. Contact support!' });
-      }
-      
-      console.log(`📶 Calling DancityNG API...`);
-      console.log(`📶 → Endpoint: ${VTU_API_URL}/data/`);
-      console.log(`📶 → Payload: network=${network}, phone=${cleanPhone}, plan=${plan.planId}`);
-      
+      // Same action within the same minute = the same order (no double purchase if the confirm is tapped twice).
+      const key = `ai:${action.type}:${action.network}:${body.phone}:${isAir ? action.amount : body.planId}:${Math.floor(Date.now() / 60000)}`;
       try {
-        const apiRes = await axios.post(`${VTU_API_URL}/data/`, {
-          network: parseInt(network),
-          mobile_number: cleanPhone,
-          plan: plan.planId,
-          Ported_number: true
-        }, {
-          headers: { 
-            'Authorization': `Token ${VTU_API_KEY}`, 
-            'Content-Type': 'application/json' 
-          },
-          timeout: 60000
+        const r = await axios.post(`http://127.0.0.1:${PORT}/api${isAir ? '/vtu/airtime' : '/vtu/data'}`, body, {
+          headers: { authorization: req.headers.authorization, 'idempotency-key': key, 'x-forwarded-for': req.ip }, validateStatus: () => true, timeout: 90000,
         });
-        
-        console.log('📶 DancityNG Response:', JSON.stringify(apiRes.data));
-        
-        // Check for success (DancityNG uses capital "Status")
-        if (apiRes.data?.Status === 'successful' || apiRes.data?.status === 'success') {
-          // Debit wallet with markup as profit (consistent with regular endpoint)
-          const d = await debitWallet(
-            user.id, 
-            totalPrice, 
-            'data', 
-            `${net.name} ${plan.size} to ${cleanPhone} (via PAY ENGINE)`, 
-            { 
-              network: net.name, 
-              phone: cleanPhone, 
-              plan: plan.name,
-              planId: plan.id,
-              basePrice,
-              markupAmount,
-              apiRef: apiRes.data?.ident || apiRes.data?.id,
-              source: 'ai' 
-            },
-            markupAmount  // Record profit
-          );
-          
-          if (!d.success) {
-            console.log('📶 Wallet debit failed:', d.error);
-            return res.json({ success: false, message: d.error });
-          }
-          
-          await logActivity(user.id, 'ai_data', req, { 
-            network: net.name, 
-            phone: cleanPhone, 
-            plan: plan.name, 
-            amount: totalPrice,
-            profit: markupAmount 
-          });
-          
-          console.log(`📶 ✅ AI Data SUCCESS!`);
-          console.log(`📶 Reference: ${d.reference}`);
-          console.log(`📶 New Balance: ₦${d.newBalance}`);
-          console.log(`📶 ========================================\n`);
-          
-          return res.json({ 
-            success: true, 
-            message: `✅ Done! ${plan.size} ${net.name} data sent to ${cleanPhone}! Valid for ${plan.validity}. Your new balance is ₦${d.newBalance.toLocaleString()} 🎉`, 
-            newBalance: d.newBalance,
-            reference: d.reference
-          });
-        } else {
-          // API returned error response
-          const errorMsg = apiRes.data?.message || apiRes.data?.error || apiRes.data?.Status || 'Unknown error from provider';
-          console.log('📶 ❌ DancityNG Error:', errorMsg);
-          console.log('📶 Full response:', JSON.stringify(apiRes.data));
-          return res.json({ 
-            success: false, 
-            message: `Data purchase failed: ${errorMsg}. Please try again.` 
-          });
+        if (r.status === 200 && r.data?.success) {
+          return res.json({ success: true, message: r.data.pending ? `⏳ ${r.data.message}` : `✅ ${r.data.message}`, reference: r.data.reference, newBalance: r.data.newBalance });
         }
-      } catch (apiErr) {
-        console.error('📶 ❌ API Exception:', apiErr.response?.data || apiErr.message);
-        const errorDetail = apiErr.response?.data?.message || apiErr.response?.data?.error || apiErr.message;
-        console.log('📶 ========================================\n');
-        return res.json({ 
-          success: false, 
-          message: `Network error while processing your request. Please try again!` 
-        });
+        return res.json({ success: false, message: r.data?.error || 'That didn’t go through. Please try again.' });
+      } catch (e) {
+        console.error('🤖 AI purchase error:', e.message);
+        return res.json({ success: false, message: 'Something went wrong. If you were charged, it will be refunded automatically.' });
       }
     }
 
-    
     // ═══════════════════════════════════════════
     // P2P TRANSFER
     // ═══════════════════════════════════════════
@@ -5498,28 +4659,19 @@ if (action.type === 'data') {
     // ═══════════════════════════════════════════
     if (action.type === 'getPlans') {
       const { network } = action;
-      if (!network) return res.json({ success: false, message: 'Which network? MTN, GLO, Airtel, or 9mobile?' });
-      
       const net = NETWORKS.find(n => n.id === parseInt(network));
-      if (!net) return res.json({ success: false, message: 'Invalid network' });
-      
-      const plans = DATA_PLANS[parseInt(network)] || [];
-      const cheapestPlans = plans.slice(0, 6).map(p => 
-        `• ${p.size} (${p.type}) - ₦${p.price.toLocaleString()} [${p.validity}]`
-      ).join('\n');
-      
-      return res.json({
-        success: true,
-        message: `📶 ${net.name} Data Plans:\n\n${cheapestPlans}\n\n...and ${plans.length - 6} more plans available!`,
-        plans: plans.slice(0, 10)
-      });
+      if (!net) return res.json({ success: false, message: 'Which network? MTN, GLO, Airtel, or 9mobile?' });
+      const plans = await bills.plansFor(network);
+      if (!plans.length) return res.json({ success: false, message: `${net.name} data plans are unavailable right now. Please try again shortly.` });
+      const list = plans.slice(0, 8).map(p => `• ${p.size}${p.type !== 'Data' ? ` (${p.type})` : ''} - ₦${p.price.toLocaleString()}${p.validity ? ` [${p.validity}]` : ''}`).join('\n');
+      return res.json({ success: true, message: `📶 ${net.name} Data Plans:\n\n${list}${plans.length > 8 ? `\n\n...and ${plans.length - 8} more.` : ''}`, plans: plans.slice(0, 10).map(p => ({ id: p.id, size: p.size, price: p.price, validity: p.validity, type: p.type })) });
     }
     
     // ═══════════════════════════════════════════
     // NAVIGATION ACTIONS
     // ═══════════════════════════════════════════
     if (action.type === 'navigate') {
-      const validTargets = ['airtime', 'data', 'electricity', 'cable', 'kyc', 'education', 'giftcards', 'international', 'betting', 'fund-wallet', 'history', 'profile', 'studyhub'];
+      const validTargets = ['airtime', 'data', 'electricity', 'cable', 'kyc', 'education', 'betting', 'fund-wallet', 'history', 'profile', 'studyhub'];
       if (!action.to || !validTargets.includes(action.to)) {
         return res.json({ success: false, message: 'Invalid navigation target' });
       }
@@ -7923,18 +7075,15 @@ app.post('/api/services/studyhub/purchase', auth, transactionLimiter, async (req
   }
 });
 
-console.log(`   VTU API:  ${VTU_API_KEY ? '✅' : '⚠️'}`);
+console.log(`   Bills:    ${process.env.WISESUB_API_KEY ? `✅ WiseSub (${process.env.WISESUB_ENV || 'test'})` : '⚠️ WiseSub not set'}`);
 console.log(`   VTU Africa: ${VTUAFRICA_API_KEY ? '✅' : '⚠️'}`);
 console.log(`   Education: 4 providers (WAEC, JAMB, NECO, NABTEB) via VTU Africa`);
 console.log(`   Betting: 14 platforms (Bet9ja, SportyBet, BetKing, etc.) via VTU Africa`);
 console.log(`   Reloadly: ${RELOADLY_CLIENT_ID ? '✅' : '⚠️'}`);
 console.log(`   Reloadly Mode: ${RELOADLY_SANDBOX ? '🟡 SANDBOX' : '🟢 LIVE'}`);
-console.log(`   Gift Cards: 300+ brands available`);
-console.log(`   International Airtime: 140+ countries, 800+ operators`);
 console.log(`   Monnify:  ${MONNIFY_API_KEY && MONNIFY_CONTRACT_CODE ? '✅' : '⚠️'}`);
 console.log(`   Monnify Mode: ${MONNIFY_BASE_URL.includes('api.monnify.com') ? '🟢 LIVE' : '🟡 SANDBOX'}`);
 console.log(`   Email:    ${RESEND_API_KEY ? '✅' : '⚠️'}`);
-console.log(`   Data Plans: 57 plans (MTN:31, GLO:11, 9mobile:6, Airtel:9)`);
 console.log(`   P2P Transfer: ✅`);
 console.log(`   AI Study Hub: ✅ (₦1,000)`);
 
@@ -8733,6 +7882,25 @@ app.get('/api/staff-verify/:staffId', async (req, res) => {
 
 console.log('   Staff Portal: ✅');
 
+
+// Provider health check for the admin: one read-only call per provider (never a purchase).
+const checkProviders = makeProviderCheck({
+  axios, pool,
+  reloadlyGiftBalance: () => callReloadlyAPI('/accounts/balance'),
+  reloadlyTopupBalance: () => callReloadlyAirtimeAPI('/accounts/balance'),
+  env: {
+    WISESUB_API_KEY: process.env.WISESUB_API_KEY, WISESUB_API_SECRET: process.env.WISESUB_API_SECRET, WISESUB_ENV: process.env.WISESUB_ENV || 'test', VTUAFRICA_API_KEY, VTUAFRICA_BASE_URL, RELOADLY_CLIENT_ID, RELOADLY_CLIENT_SECRET, RELOADLY_SANDBOX,
+    FIVESIM_API_KEY, SMSPOOL_API_KEY, MONNIFY_API_KEY, MONNIFY_SECRET_KEY, MONNIFY_BASE_URL,
+    KYC_API_KEY, KYC_BASE_URL: process.env.KYC_BASE_URL, OPENAI_API_KEY, RESEND_API_KEY,
+  },
+});
+let providerCache = null;
+app.get('/api/v2/admin/providers/health', adminAuth, async (req, res) => {
+  try {
+    if (!providerCache || req.query.fresh === '1' || Date.now() - providerCache.at > 60000) providerCache = { at: Date.now(), data: await checkProviders() };
+    res.json(providerCache.data);
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
 
 initDB().then(async () => {
   try { await initV2(pool); } catch (e) { console.error('⚠️ v2 ledger setup failed (old API still running):', e.message); }

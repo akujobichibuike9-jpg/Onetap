@@ -14,6 +14,7 @@ export default function More() {
     ['/admin/more/news', 'Announcements', `${anns.length} live`, 'megaphone', 'circle'],
     ['/admin/more/marketing', 'Marketing', 'Segments and contacts', 'chart', 'tri'],
     ['/admin/more/logs', 'Logs', `${short(logs.length)} entries`, 'list', 'blob'],
+    ['/admin/more/providers', 'Providers', 'Are our APIs working?', 'bolt', 'circle'],
   ];
   return (
     <>
@@ -30,7 +31,7 @@ export default function More() {
             <Link key={to} to={to} className="tap rise" style={{ position: 'relative', overflow: 'hidden', minHeight: 150, borderRadius: 28, padding: 18, background: c, color: ink(c), display: 'flex', flexDirection: 'column', justifyContent: 'space-between', animationDelay: `${k * 60}ms` }}>
               <span aria-hidden="true" style={{ ...shapeStyle(kind, 72, look.c[(k + 1) % 4]), position: 'absolute', right: -26, top: -26, opacity: 0.9 }} />
               <Icon name={icon} size={26} stroke={2.2} />
-              <span style={{ position: 'relative' }}><span style={{ display: 'block', fontSize: 'clamp(16px, 4.6vw, 20px)', fontWeight: 800, letterSpacing: '-0.03em', overflowWrap: 'anywhere' }}>{t}</span><span style={{ fontSize: 13, fontWeight: 700, opacity: 0.85 }}>{sub}</span></span>
+              <span style={{ position: 'relative' }}><span style={{ display: 'block', fontSize: 'clamp(14px, 4.1vw, 20px)', fontWeight: 800, letterSpacing: '-0.03em' }}>{t}</span><span style={{ fontSize: 13, fontWeight: 700, opacity: 0.85 }}>{sub}</span></span>
             </Link>
           );
         })}

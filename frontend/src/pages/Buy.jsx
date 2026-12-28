@@ -31,7 +31,7 @@ export default function Buy() {
   useEffect(() => {
     api.get('/vtu/networks').then((r) => { const n = r.data.networks || []; setNetworks(n); setNet((cur) => cur || n[0] || null); })
       .catch(() => setError('Couldn’t load networks. Pull to refresh or try again.'));
-    api.get('/settings/pricing').then((r) => setMarkup(Number(r.data.vtu_markup ?? 0))).catch(() => {});
+    api.get('/settings/pricing').then((r) => setMarkup(Number(r.data.airtime_markup ?? r.data.vtu_markup ?? 0))).catch(() => {});
   }, []);
 
   useEffect(() => {
@@ -55,8 +55,8 @@ export default function Buy() {
     setError('');
     if (!people.find((p) => p.phone === phone)) setPeople([{ phone, name: phone === digits(user?.phone || '') ? 'Me' : '' }, ...people].slice(0, 6));
     const req = tab === 'airtime'
-      ? { url: '/vtu/airtime', body: { network: net.id, phone, amount: price } }
-      : { url: '/vtu/data', body: { network: net.id, phone, planId: plan.id } };
+      ? { url: '/vtu/airtime', body: { network: net.id, phone, amount: Number(amount), total: price } }
+      : { url: '/vtu/data', body: { network: net.id, phone, planId: plan.id, total: price } };
     nav('/paying', { state: { req, amount: price, title: tab === 'airtime' ? `${net.name} airtime` : `${net.name} data · ${plan.size}`, to: pretty(phone), again: { path: `/${tab}`, phone } } });
   };
 

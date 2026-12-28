@@ -39,7 +39,7 @@ export default function Power() {
     if (!verified) return setError('Check your meter first.');
     if (Number(amount) < 500) return setError('Minimum is ₦500.');
     if (pay > Number(user?.balance || 0)) return setError(`Not enough in your wallet. You have ${naira(user?.balance)}.`);
-    nav('/paying', { state: { req: { url: '/bills/electricity/pay', body: { disco: disco.id, meterNumber: meter, amount: pay, meterType: type } }, amount: pay, title: `${disco.name} ${type}`, to: verified.customerName || meter, again: { path: '/electricity' } } });
+    nav('/paying', { state: { req: { url: '/bills/electricity/pay', body: { disco: disco.id, meterNumber: meter, amount: Number(amount), total: pay, meterType: type } }, amount: pay, title: `${disco.name} ${type}`, to: verified.customerName || meter, again: { path: '/electricity' } } });
   };
 
   return (

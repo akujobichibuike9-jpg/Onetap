@@ -4,7 +4,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useState } 
 const BASE = import.meta.env.VITE_API_URL || '/api';
 
 export async function adminFetch(key, path, { method = 'GET', body } = {}, base = '/admin') {
-  const r = await fetch(`${BASE}${base}${path}`, {
+  const r = await fetch(`${BASE}${path.startsWith('/v2/') ? '' : base}${path}`, {
     method,
     headers: { 'x-admin-key': key, ...(body ? { 'Content-Type': 'application/json' } : {}) },
     body: body ? JSON.stringify(body) : undefined,

@@ -13,6 +13,7 @@ import Inbox, { Conversation } from './Inbox';
 import More, { Logs, Marketing, News } from './More';
 import Settings from './Settings';
 import SupportUser from './SupportUser';
+import Providers from './Providers';
 
 export default function AdminApp({ role = 'admin' }) {
   return <AdminProvider role={role}><Gate /></AdminProvider>;
@@ -82,6 +83,7 @@ function Shell() {
             <Route path="more/logs" element={<Logs />} />
             <Route path="more/marketing" element={<Marketing />} />
             <Route path="more/news" element={<News />} />
+            <Route path="more/providers" element={<Providers />} />
             <Route path="*" element={<Navigate to="/admin" replace />} />
           </Routes>
         ) : (

@@ -60,7 +60,7 @@ export default function History() {
                   <span aria-hidden="true" style={{ ...shapeStyle(KINDS[i % 4], 38, t.type === 'credit' ? '#111' : look.c[i % 4]), height: KINDS[i % 4] === 'half' ? 22 : 38, flex: 'none' }} />
                   <span style={{ flex: 1, minWidth: 0 }}>
                     <span style={{ display: 'block', fontSize: 15, fontWeight: 700, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{txTitle(t)}</span>
-                    <span style={{ display: 'block', fontSize: 12, fontWeight: 600, marginTop: 2, color: failed ? 'var(--bad)' : undefined }}>{failed ? 'Failed · refunded' : new Date(t.created_at).toLocaleTimeString('en-NG', { hour: '2-digit', minute: '2-digit', hour12: false })}</span>
+                    <span style={{ display: 'block', fontSize: 12, fontWeight: 600, marginTop: 2, color: failed ? 'var(--bad)' : undefined }}>{failed ? 'Failed · refunded' : t.status === 'pending' ? 'Processing…' : new Date(t.created_at).toLocaleTimeString('en-NG', { hour: '2-digit', minute: '2-digit', hour12: false })}</span>
                   </span>
                   <span className="num" style={{ fontSize: 15, fontWeight: 800, color: t.type === 'credit' ? 'var(--ok)' : undefined, textDecoration: failed ? 'line-through' : undefined }}>{t.type === 'credit' ? '+' : '−'}{naira(t.amount)}</span>
                 </Link>

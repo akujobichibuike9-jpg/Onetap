@@ -38,3 +38,26 @@ Against a disposable local Postgres only (they drop tables):
 ```
 TEST_DATABASE_URL=postgres://user:pass@localhost:5432/scratch node --test backend/v2/test/ledger.test.mjs
 ```
+
+## Bills (WiseSub): airtime, data, electricity, cable TV
+
+Files: `wisesub.js` (API client), `bills.js` (order engine on the ledger), `billsRoutes.js` (the same URLs the app already calls).
+
+How a purchase runs:
+1. The wallet is charged first (ledger posting `purchase`: wallet → `sys:bills_clearing`), inside one locked transaction. A retry with the same Idempotency-Key never charges twice.
+2. WiseSub is called with a dated reference (`YYYYMMDDHHII…`, Lagos time).
+3. Delivered → order `successful`. Definite failure (validation, bad package, our float empty) → refunded at once.
+   Gateway error → we ask `/status`: delivered stays charged, failed is refunded, anything else stays `pending`.
+4. Every 60s the server rechecks pending orders: delivered → done; failed → refund; unknown to WiseSub after 15 min → refund;
+   still unclear after 24h → `needs_review` (no automatic refund; settle it from the admin endpoints).
+
+The app sends the face value plus the `total` it showed. If our price differs by more than ₦1 we refuse with `409 price_changed`.
+Markup is added once, on the server.
+
+Admin: `GET /api/v2/admin/bills?status=pending|needs_review|successful|refunded`,
+`POST /api/v2/admin/bills/:reference {action: 'check'|'delivered'|'refund', note?}`.
+
+Railway variables: `WISESUB_API_KEY`, `WISESUB_API_SECRET`, `WISESUB_ENV` (`test` until WiseSub activates live, then `live`).
+In test mode WiseSub doesn't deliver anything real; use their test numbers (phone 08011111111, decoder 1212121212, meter 1111111111111).
+
+Tests: `test/bills.test.mjs` runs the real server.js against `test/fakewise.mjs` and a throwaway Postgres (40 checks).

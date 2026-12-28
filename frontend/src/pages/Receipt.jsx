@@ -33,7 +33,7 @@ export default function Receipt() {
               <span aria-hidden="true" style={{ width: 68, height: 68, borderRadius: '58% 42% 55% 45% / 46% 56% 44% 54%', background: ok ? look.c[2] : '#111', color: ok ? ink(look.c[2]) : '#fff', display: 'flex', alignItems: 'center', justifyContent: 'center' }}><Icon name={ok ? 'check' : 'plus'} size={30} stroke={3} /></span>
               <p className="num" style={{ marginTop: 14, fontSize: 52, fontWeight: 800, letterSpacing: '-0.05em', lineHeight: 1 }}>{t.type === 'credit' ? '+' : ''}{naira(t.amount)}</p>
               <p style={{ marginTop: 8, fontSize: 16, fontWeight: 700 }}>{txTitle(t)}</p>
-              <p style={{ marginTop: 10, fontSize: 13, fontWeight: 700, padding: '5px 12px', borderRadius: 14, background: ok ? '#111' : 'var(--bad)', color: '#fff', textTransform: 'capitalize' }}>{ok ? 'Successful' : t.status}</p>
+              <p style={{ marginTop: 10, fontSize: 13, fontWeight: 700, padding: '5px 12px', borderRadius: 14, background: ok ? '#111' : t.status === 'pending' ? 'rgba(17,17,17,.45)' : 'var(--bad)', color: '#fff', textTransform: 'capitalize' }}>{ok ? 'Successful' : t.status === 'pending' ? 'Processing' : t.status}</p>
             </div>
             <div aria-hidden="true" style={{ position: 'relative', height: 22 }}>
               <span style={{ position: 'absolute', left: -12, top: 0, width: 22, height: 22, borderRadius: 11, background: look.bg }} />

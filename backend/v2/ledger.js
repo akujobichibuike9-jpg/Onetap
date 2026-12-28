@@ -12,6 +12,7 @@ export const SYS = {
   BONUS: 'sys:bonus_expense',         // funding and first-deposit bonuses we pay out
   ADMIN: 'sys:admin_adjustments',     // manual credits and debits by the admin
   LEGACY: 'sys:legacy_bridge',        // balances and changes coming from the old code
+  BILLS: 'sys:bills_clearing',        // money taken for bills (airtime, data, power, TV) until the provider delivers or we refund
 };
 
 export const toKobo = (naira) => {
@@ -71,6 +72,26 @@ export async function initLedger(pool) {
       processed_at TIMESTAMPTZ,
       UNIQUE (provider, event_key)
     );
+    CREATE TABLE IF NOT EXISTS bill_orders (
+      id BIGSERIAL PRIMARY KEY,
+      reference TEXT UNIQUE NOT NULL,
+      idempotency_key TEXT UNIQUE,
+      user_id INTEGER NOT NULL,
+      provider TEXT NOT NULL,
+      kind TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'pending',
+      charge_kobo BIGINT NOT NULL,
+      profit_kobo BIGINT NOT NULL DEFAULT 0,
+      description TEXT,
+      request JSONB NOT NULL DEFAULT '{}',
+      response JSONB,
+      error TEXT,
+      checks INTEGER NOT NULL DEFAULT 0,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+    );
+    CREATE INDEX IF NOT EXISTS bill_orders_status_idx ON bill_orders (status, created_at);
+    CREATE INDEX IF NOT EXISTS bill_orders_user_idx ON bill_orders (user_id, id DESC);
   `);
   for (const code of Object.values(SYS)) {
     await pool.query(`INSERT INTO ledger_accounts (code, kind) VALUES ($1, 'system') ON CONFLICT (code) DO NOTHING`, [code]);
@@ -163,11 +184,11 @@ export async function findByKey(q, idempotencyKey) {
 const isUniqueViolation = (e) => e && e.code === '23505';
 
 // Old History/admin read the transactions table, so every new posting also writes the row they expect.
-export async function legacyRow(c, { userId, type, category, amountKobo, balanceBeforeKobo, balanceAfterKobo, reference, description, metadata = {}, profitKobo = 0 }) {
+export async function legacyRow(c, { userId, type, category, amountKobo, balanceBeforeKobo, balanceAfterKobo, reference, description, metadata = {}, profitKobo = 0, status = 'completed' }) {
   await c.query(
     `INSERT INTO transactions (user_id, type, category, amount, profit, balance_before, balance_after, status, reference, description, metadata)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, 'completed', $8, $9, $10)`,
-    [userId, type, category, toNaira(amountKobo), toNaira(profitKobo), toNaira(balanceBeforeKobo), toNaira(balanceAfterKobo), reference, description, JSON.stringify({ ...metadata, ledger: true })],
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $11, $8, $9, $10)`,
+    [userId, type, category, toNaira(amountKobo), toNaira(profitKobo), toNaira(balanceBeforeKobo), toNaira(balanceAfterKobo), reference, description, JSON.stringify({ ...metadata, ledger: true }), status],
   );
 }
 

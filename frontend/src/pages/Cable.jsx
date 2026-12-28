@@ -42,7 +42,7 @@ export default function Cable() {
     if (!verified) return setError('Check your card first.');
     if (!plan) return setError('Pick a plan.');
     if (plan.price > Number(user?.balance || 0)) return setError(`Not enough in your wallet. You have ${naira(user?.balance)}.`);
-    nav('/paying', { state: { req: { url: '/bills/cable/pay', body: { provider: prov.id, smartcardNumber: card, planId: plan.id } }, amount: plan.price, title: `${prov.name} · ${plan.name}`, to: verified.customerName || card, again: { path: '/cable' } } });
+    nav('/paying', { state: { req: { url: '/bills/cable/pay', body: { provider: prov.id, smartcardNumber: card, planId: plan.id, total: plan.price } }, amount: plan.price, title: `${prov.name} · ${plan.name}`, to: verified.customerName || card, again: { path: '/cable' } } });
   };
 
   return (

@@ -38,7 +38,7 @@ export default function Paying() {
       throw e;
     });
     send()
-      .then(async (r) => { await new Promise((res) => setTimeout(res, Math.max(0, 2200 - (Date.now() - t0)))); setResult(r.data); setPhase('done'); refreshUser(); })
+      .then(async (r) => { await new Promise((res) => setTimeout(res, Math.max(0, 2200 - (Date.now() - t0)))); setResult(r.data); setPhase(r.data?.pending ? 'pending' : 'done'); refreshUser(); })
       .catch(async (e) => { await new Promise((res) => setTimeout(res, Math.max(0, 1400 - (Date.now() - t0)))); setError(errMsg(e, 'The purchase didn’t go through.')); setPhase('failed'); refreshUser(); })
       .finally(() => clearTimeout(t1));
   }, [state, key, refreshUser]);
@@ -77,13 +77,6 @@ export default function Paying() {
               <h1 style={{ marginTop: 24, fontSize: 64, fontWeight: 800, letterSpacing: '-0.05em', lineHeight: 1 }}>Done!</h1>
               <p style={{ marginTop: 12, fontSize: 18, fontWeight: 600 }}><span className="num">{naira(state.amount)}</span> · {state.title} sent to {state.to}</p>
               {result?.newBalance != null && <p className="num" style={{ marginTop: 6, fontSize: 14, fontWeight: 600 }}>Wallet now {naira(result.newBalance)}</p>}
-              {(result?.data?.cardNumber || result?.data?.pinCode) && (
-                <button type="button" className="g" onClick={() => navigator.clipboard?.writeText(String(result.data.cardNumber || result.data.pinCode))} aria-label="Copy gift card code" style={{ marginTop: 18, borderRadius: 20, padding: '14px 18px', border: 0, textAlign: 'center' }}>
-                  <span style={{ display: 'block', fontSize: 12, fontWeight: 700 }}>Your card code · tap to copy · also emailed</span>
-                  {result.data.cardNumber && <span className="num" style={{ display: 'block', marginTop: 4, fontSize: 20, fontWeight: 800, letterSpacing: '0.04em', wordBreak: 'break-all' }}>{result.data.cardNumber}</span>}
-                  {result.data.pinCode && <span className="num" style={{ display: 'block', marginTop: 4, fontSize: 14, fontWeight: 700 }}>PIN {result.data.pinCode}</span>}
-                </button>
-              )}
               {result?.pin && result.pin !== 'Check SMS for PIN' && (
                 <button type="button" className="g" onClick={() => navigator.clipboard?.writeText(String(result.pin))} aria-label="Copy PIN" style={{ marginTop: 18, borderRadius: 20, padding: '14px 18px', border: 0, textAlign: 'center' }}>
                   <span style={{ display: 'block', fontSize: 12, fontWeight: 700 }}>Your PIN · tap to copy</span>
@@ -107,6 +100,24 @@ export default function Paying() {
             </div>
             <div aria-hidden="true" style={{ position: 'fixed', left: '50%', top: '42%', pointerEvents: 'none' }}>
               {confetti.map((p, i) => <span key={i} style={{ '--dx': `${p.dx}px`, '--up': `${p.up}px`, '--fall': `${p.fall}px`, '--sp': `${p.sp}deg`, position: 'absolute', width: p.w, height: p.round ? p.w : p.w * 1.6, borderRadius: p.round ? '50%' : 2, background: p.c, animation: `py-c ${p.t}s cubic-bezier(.2,.7,.4,1) forwards` }} />)}
+            </div>
+          </section>
+        )}
+
+        {phase === 'pending' && (
+          <section role="status" aria-live="polite" style={{ flex: 1, display: 'flex', flexDirection: 'column' }}>
+            <div style={{ flex: 1, display: 'flex', flexDirection: 'column', justifyContent: 'center' }}>
+              <div className="pop" style={{ width: 84, height: 84, borderRadius: '50%', background: look.c[2], color: ink(look.c[2]), display: 'flex', alignItems: 'center', justifyContent: 'center' }}><Icon name="refresh" size={38} stroke={2.6} /></div>
+              <h1 style={{ marginTop: 24, fontSize: 48, fontWeight: 800, letterSpacing: '-0.05em', lineHeight: 1 }}>On its way.</h1>
+              <p style={{ marginTop: 12, fontSize: 17, fontWeight: 600, lineHeight: 1.4 }}><span className="num">{naira(state.amount)}</span> · {state.title} to {state.to}. The network is taking a little longer than usual.</p>
+              <p style={{ marginTop: 10, fontSize: 14, fontWeight: 600, lineHeight: 1.4 }}>We’re checking it for you. If it doesn’t arrive, the money comes straight back to your wallet. You’ll see it in History.</p>
+            </div>
+            <div style={{ display: 'grid', gap: 10 }}>
+              <div style={{ display: 'flex', gap: 10 }}>
+                <button type="button" className="btn" style={{ flex: 1 }} onClick={() => nav('/history', { replace: true })}>See History</button>
+                <button type="button" className="btn ghost g" style={{ flex: 1 }} onClick={() => nav('/home', { replace: true })}>Back home</button>
+              </div>
+              {ref && <button type="button" onClick={() => nav(`/receipt/${ref}`, { replace: true })} style={{ height: 40, border: 0, background: 'none', fontSize: 15, fontWeight: 700 }}>View receipt</button>}
             </div>
           </section>
         )}
