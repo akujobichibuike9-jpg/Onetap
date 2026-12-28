@@ -1204,21 +1204,23 @@ app.post('/api/webhook/monnify', express.raw({ type: 'application/json' }), asyn
     console.log('Data:', JSON.stringify(payload.eventData || {}).substring(0, 300));
     
     // Verify signature
-    const signature = req.headers['monnify-signature'];
-    if (MONNIFY_SECRET_KEY && signature) {
-      const computedHash = crypto
-        .createHmac('sha512', MONNIFY_SECRET_KEY)
-        .update(rawBody)
-        .digest('hex');
-      
-      if (signature !== computedHash) {
-        console.log('❌ Invalid webhook signature');
-        console.log('Expected:', computedHash.substring(0, 20) + '...');
-        console.log('Received:', signature.substring(0, 20) + '...');
-        return res.status(401).json({ error: 'Invalid signature' });
-      }
-      console.log('✅ Signature verified');
+    // Always require a valid signature. (Before, a request with no signature header skipped this check.)
+    const signature = String(req.headers['monnify-signature'] || '');
+    if (!MONNIFY_SECRET_KEY) {
+      console.log('❌ Monnify webhook rejected: MONNIFY_SECRET_KEY is not set');
+      return res.status(503).json({ error: 'Webhook not configured' });
     }
+    const computedHash = crypto
+      .createHmac('sha512', MONNIFY_SECRET_KEY)
+      .update(rawBody)
+      .digest('hex');
+    const sigBuf = Buffer.from(signature, 'utf8');
+    const hashBuf = Buffer.from(computedHash, 'utf8');
+    if (sigBuf.length !== hashBuf.length || !crypto.timingSafeEqual(sigBuf, hashBuf)) {
+      console.log('❌ Monnify webhook rejected: missing or invalid signature');
+      return res.status(401).json({ error: 'Invalid signature' });
+    }
+    console.log('✅ Signature verified');
     
     // Handle successful transaction
     if (payload.eventType === 'SUCCESSFUL_TRANSACTION') {
@@ -2203,6 +2205,8 @@ app.get('/api/wallet/transactions', auth, async (req, res) => {
 });
 
 app.post('/api/wallet/fund/test', auth, async (req, res) => {
+  // Disabled: this credited real money to any signed-in user's wallet.
+  return res.status(410).json({ error: 'Not available' });
   try {
     const { amount } = req.body;
     console.log(`💰 Test funding request: ₦${amount} for user ${req.user.id}`);
@@ -2428,6 +2432,8 @@ app.get('/api/wallet/deposits', auth, async (req, res) => {
 
 // Test webhook endpoint (for verifying your setup works) - REMOVE IN PRODUCTION
 app.post('/api/webhook/monnify/test', auth, async (req, res) => {
+  // Disabled: this credited real money (no limit) to any signed-in user's wallet.
+  return res.status(410).json({ error: 'Not available' });
   try {
     const { amount } = req.body;
     const testAmount = parseFloat(amount) || 100;
