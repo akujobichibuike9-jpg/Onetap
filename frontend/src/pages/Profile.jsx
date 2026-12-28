@@ -67,6 +67,11 @@ export default function Profile() {
         <Row to="/kyc" title="Verify your identity" sub="Raises your limits" />
       </section>
 
+      <h2 style={{ fontSize: 13, fontWeight: 700, margin: '18px 0 8px' }}>Documents</h2>
+      <section className="g" style={{ borderRadius: 24, padding: '0 16px' }}>
+        <Row to="/statement" title="Statement of account" sub="30 days, 90 days, a year or any dates · PDF" />
+      </section>
+
       <h2 style={{ fontSize: 13, fontWeight: 700, margin: '18px 0 8px' }}>Help</h2>
       <section className="g" style={{ borderRadius: 24, padding: '0 16px' }}>
         <Row to="/help" title="Chat with support" sub="A real person replies" />

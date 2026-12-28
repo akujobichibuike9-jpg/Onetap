@@ -13,6 +13,7 @@ import { mountV2Webhooks, mountV2, initV2 } from './v2/routes.js';
 import { makeProviderCheck } from './v2/providers.js';
 import { makeWiseSub } from './v2/wisesub.js';
 import { mountBills } from './v2/billsRoutes.js';
+import { mountStatements, initStatements } from './v2/statement.js';
 
 const app = express();
 
@@ -2632,6 +2633,7 @@ app.get('/api/vtu/networks', (_, res) => res.json({ networks: NETWORKS }));
 const wisesub = makeWiseSub({ axios, apiKey: process.env.WISESUB_API_KEY, apiSecret: process.env.WISESUB_API_SECRET, env: process.env.WISESUB_ENV || 'test', ...(process.env.WISESUB_BASE_URL ? { base: process.env.WISESUB_BASE_URL } : {}) });
 console.log(`[CONFIG] WiseSub: ${wisesub.configured ? `configured (${wisesub.env})` : 'NOT SET'}`);
 const bills = mountBills(app, { pool, auth, adminAuth, limiter: transactionLimiter, checkMaintenance, checkPayments, checkService, getPricing, ws: wisesub, logActivity });
+mountStatements(app, { pool, auth, limiter: transactionLimiter });
 
 // ===========================================
 // EDUCATION ROUTES - VTPass
@@ -7904,6 +7906,7 @@ app.get('/api/v2/admin/providers/health', adminAuth, async (req, res) => {
 
 initDB().then(async () => {
   try { await initV2(pool); } catch (e) { console.error('⚠️ v2 ledger setup failed (old API still running):', e.message); }
+  try { await initStatements(pool); } catch (e) { console.error('⚠️ statements table setup failed:', e.message); }
   app.listen(PORT, () => console.log(`\n🚀 Server: http://localhost:${PORT}\n`));
 }).catch(e => {
   console.error('Failed:', e);

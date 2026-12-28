@@ -31,7 +31,10 @@ export default function History() {
 
   return (
     <Screen nav salt={71}>
-      <h1 className="h1" style={{ fontSize: 28, height: 44, display: 'flex', alignItems: 'center' }}>History</h1>
+      <header style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', height: 44 }}>
+        <h1 className="h1" style={{ fontSize: 28 }}>History</h1>
+        <Link to="/statement" className="btn small ghost g" style={{ textDecoration: 'none' }}>Statement</Link>
+      </header>
       <section className="g" style={{ marginTop: 16, borderRadius: 26, padding: '16px 18px', display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
         <div><p style={{ fontSize: 13, fontWeight: 600 }}>In · {new Date().toLocaleString('en', { month: 'long' })}</p><p className="num" style={{ fontSize: 26, fontWeight: 800, letterSpacing: '-0.03em', marginTop: 4 }}>{naira(stats.inn)}</p></div>
         <div><p style={{ fontSize: 13, fontWeight: 600 }}>Out · {new Date().toLocaleString('en', { month: 'long' })}</p><p className="num" style={{ fontSize: 26, fontWeight: 800, letterSpacing: '-0.03em', marginTop: 4 }}>{naira(stats.out)}</p></div>

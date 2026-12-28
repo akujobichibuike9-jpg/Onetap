@@ -41,6 +41,8 @@ const L = (name) => lazy(() => import(`./legacy/pages/${name}.jsx`));
 const AdminApp = lazy(() => import('./pages/admin/AdminApp'));
 const StaffPortal = lazy(() => import('./pages/staff/StaffPortal'));
 const StaffVerify = lazy(() => import('./pages/staff/StaffVerify'));
+const Statement = lazy(() => import('./pages/Statement'));
+const StatementVerify = lazy(() => import('./pages/StatementVerify'));
 
 const Private = ({ children }) => (localStorage.getItem('token') ? children : <Navigate to="/login" replace />);
 
@@ -121,6 +123,8 @@ export default function App() {
             <Route path="/support/*" element={<AdminApp role="support" />} />
             <Route path="/staff-portal" element={<StaffPortal />} />
             <Route path="/staff-verify" element={<StaffVerify />} />
+            <Route path="/statement" element={<Private><Statement /></Private>} />
+            <Route path="/statement-verify" element={<StatementVerify />} />
             <Route path="/studyhub" element={<Private><StudyHub /></Private>} />
             <Route path="/virtual-numbers-pro" element={<Private><Numbers pro key="pro" /></Private>} />
             <Route path="/privacy" element={<Privacy />} />
