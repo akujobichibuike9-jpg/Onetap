@@ -9,6 +9,7 @@ import axios from 'axios';
 import crypto from 'crypto';
 import { createClient } from '@supabase/supabase-js';
 import rateLimit from 'express-rate-limit';
+import { mountV2Webhooks, mountV2, initV2 } from './v2/routes.js';
 
 const app = express();
 
@@ -1335,6 +1336,9 @@ app.post('/api/webhook/monnify', express.raw({ type: 'application/json' }), asyn
   }
 });
 
+// v2 (ledger) Monnify webhook: needs the raw body, so it goes before express.json().
+mountV2Webhooks(app, { pool, monnifySecret: MONNIFY_SECRET_KEY });
+
 app.use(express.json({ limit: '10mb' }));
 app.set('trust proxy', 1);
 
@@ -1545,6 +1549,9 @@ const checkPayments = async (req, res, next) => {
   }
   next();
 };
+
+// v2 (ledger): wallet, transfers, admin adjustments and reconciliation, side by side with /api.
+mountV2(app, { pool, auth, adminAuth, limiter: transactionLimiter, checkPayments });
 
 // Middleware to check specific service
 const checkService = (serviceName) => async (req, res, next) => {
@@ -8727,7 +8734,8 @@ app.get('/api/staff-verify/:staffId', async (req, res) => {
 console.log('   Staff Portal: ✅');
 
 
-initDB().then(() => {
+initDB().then(async () => {
+  try { await initV2(pool); } catch (e) { console.error('⚠️ v2 ledger setup failed (old API still running):', e.message); }
   app.listen(PORT, () => console.log(`\n🚀 Server: http://localhost:${PORT}\n`));
 }).catch(e => {
   console.error('Failed:', e);

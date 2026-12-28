@@ -29,7 +29,7 @@ export default function Send() {
   const go = () => {
     if (amt < 100) return setError('Minimum is ₦100.');
     if (amt > Number(user?.balance || 0)) return setError(`Not enough in your wallet. You have ${naira(user?.balance)}.`);
-    nav('/paying', { state: { req: { url: '/wallet/transfer', body: { recipientId: to.id, amount: amt, note: note.trim() } }, amount: amt, title: 'Transfer', to: to.name || q, again: { path: '/send' } } });
+    nav('/paying', { state: { req: { url: '/v2/wallet/transfer', fallbackUrl: '/wallet/transfer', body: { recipientId: to.id, amount: amt, note: note.trim() } }, amount: amt, title: 'Transfer', to: to.name || q, again: { path: '/send' } } });
   };
   const initials = (to?.name || '?').split(' ').map((s) => s[0]).slice(0, 2).join('').toUpperCase();
 

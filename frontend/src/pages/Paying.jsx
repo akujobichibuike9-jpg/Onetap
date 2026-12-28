@@ -31,7 +31,13 @@ export default function Paying() {
     started.current = true;
     const t0 = Date.now();
     const t1 = setTimeout(() => setPhase('confirming'), 900);
-    api.post(state.req.url, { ...state.req.body, idempotencyKey: key })
+    const body = { ...state.req.body, idempotencyKey: key };
+    // New endpoints can name an old one to use if the server hasn't got the new route yet (a plain 404, no error code).
+    const send = () => api.post(state.req.url, body, { headers: { 'Idempotency-Key': key } }).catch((e) => {
+      if (state.req.fallbackUrl && e?.response?.status === 404 && !e.response.data?.code) return api.post(state.req.fallbackUrl, body);
+      throw e;
+    });
+    send()
       .then(async (r) => { await new Promise((res) => setTimeout(res, Math.max(0, 2200 - (Date.now() - t0)))); setResult(r.data); setPhase('done'); refreshUser(); })
       .catch(async (e) => { await new Promise((res) => setTimeout(res, Math.max(0, 1400 - (Date.now() - t0)))); setError(errMsg(e, 'The purchase didn’t go through.')); setPhase('failed'); refreshUser(); })
       .finally(() => clearTimeout(t1));
