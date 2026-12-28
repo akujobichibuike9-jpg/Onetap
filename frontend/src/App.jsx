@@ -24,12 +24,10 @@ import Power from './pages/Power';
 import CableTV from './pages/Cable';
 import BettingPage from './pages/Betting';
 import Exam from './pages/Exam';
-import Gift from './pages/Gift';
 import Numbers from './pages/Numbers';
 import Send from './pages/Send';
 import Notifications from './pages/Notifications';
 import Chat from './pages/Chat';
-import IntlTopup from './pages/Intl';
 import StudyHub from './pages/StudyHub';
 import Privacy from './pages/Privacy';
 import Maintenance from './pages/Maintenance';
@@ -109,8 +107,9 @@ export default function App() {
             <Route path="/home-style" element={<Private><HomeStyle /></Private>} />
             <Route path="/education" element={<Private><Exam /></Private>} />
             <Route path="/exam-pins" element={<Private><Exam /></Private>} />
-            <Route path="/giftcards" element={<Private><Gift /></Private>} />
-            <Route path="/international" element={<Private><IntlTopup /></Private>} />
+            {/* Gift cards and international top-up were taken down (Reloadly billed in pounds; sold at a loss). */}
+            <Route path="/giftcards" element={<Navigate to="/services" replace />} />
+            <Route path="/international" element={<Navigate to="/services" replace />} />
             <Route path="/betting" element={<Private><BettingPage /></Private>} />
             <Route path="/cbt" element={<Private><CBT /></Private>} />
             <Route path="/virtual-numbers" element={<Private><Numbers key="std" /></Private>} />
