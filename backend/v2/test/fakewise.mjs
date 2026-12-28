@@ -13,6 +13,10 @@ const PKG = {
     { package_code: 'mtn-cg-1gb', package_name: 'MTN Corporate 1GB 30 days', price: '450' },
     { package_code: 'mtn-awoof-2gb', package_name: 'MTN Awoof 2GB 2 days', price: '700' },
     { package_code: 'mtn-sme-500mb', package_name: 'MTN SME 500MB 30 Days', price: '250' },
+    { package_code: 'mtn-xtratalk-300', package_name: 'MTN N200 Xtratalk - 3 days', price: '200' },
+    { package_code: 'mtn-xtratalk-300', package_name: 'MTN N300 Xtratalk Weekly Bundle', price: '300' },
+    { package_code: 'mtn-dup-1gb', package_name: 'MTN 1GB 1 day', price: '300' },
+    { package_code: 'mtn-dup-1gb', package_name: 'MTN 1GB 2 days', price: '350' },
   ],
   'cabletv:dstv': [{ package_code: 'dstv-padi', package_name: 'DStv Padi', price: '4400' }],
 };

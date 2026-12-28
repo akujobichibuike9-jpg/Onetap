@@ -10,7 +10,7 @@ await start(5066);
 const srv = spawn('node', ['server.js'], {
   cwd: '/tmp/smoke',
   env: { PATH: process.env.PATH, PORT: '5055', DATABASE_URL: DB, JWT_SECRET: 'smoke-jwt', ADMIN_PASSWORD: 'smoke-admin', MONNIFY_SECRET_KEY: 'smoke-monnify',
-    WISESUB_API_KEY: 'WS_test', WISESUB_API_SECRET: 'sec_test', WISESUB_ENV: 'test', WISESUB_BASE_URL: 'http://127.0.0.1:5066/api/partner/v1' },
+    WISESUB_API_KEY: 'WS_test', WISESUB_API_SECRET: 'sec_test', WISESUB_ENV: process.env.WS_ENV || 'live', WISESUB_BASE_URL: 'http://127.0.0.1:5066/api/partner/v1' },
 });
 let log = ''; srv.stdout.on('data', (d) => { log += d; }); srv.stderr.on('data', (d) => { log += d; });
 for (let i = 0; i < 60 && !/Server: http/.test(log); i++) await new Promise((r) => setTimeout(r, 500));
@@ -35,14 +35,24 @@ let k = 0; const key = () => ({ 'idempotency-key': `t-${Date.now()}-${k++}` });
 
 await pool.query(`INSERT INTO settings (key, value) VALUES ('pricing', $1) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`,
   [JSON.stringify({ airtime_markup: 0, data_markup: 10, electricity_markup: 1, cable_markup: 2, education_markup: 0, betting_markup: 0, kyc_profit: 50 })]);
-const uid = (await pool.query(`INSERT INTO users (first_name,last_name,email,phone,balance,virtual_account_ref,status) VALUES ('Bill','Payer','b@t.ng','08099999999',10000,'ONETAP-B1','active') RETURNING id`)).rows[0].id;
+const uid = (await pool.query(`INSERT INTO users (first_name,last_name,email,phone,balance,virtual_account_ref,status) VALUES ('Bill','Payer',$1,$2,10000,$3,'active') RETURNING id`, [`b${Date.now()}@t.ng`, `070${String(Date.now()).slice(-8)}`, `ONETAP-B${Date.now()}`])).rows[0].id;
 const T = jwt.sign({ userId: uid }, 'smoke-jwt');
+
+if (process.env.WS_ENV === 'test') {
+  let t = await call('/api/vtu/airtime', { method: 'POST', token: T, headers: key(), body: { network: 1, phone: '08022222222', amount: 100 } });
+  check('test mode: a real number is refused, nothing charged, WiseSub not called', t.s === 503 && t.j.code === 'test_mode' && (await bal(uid)) === 10000 && !calls.some((c) => c.path === '/purchase'), JSON.stringify(t.j));
+  t = await call('/api/bills/electricity/pay', { method: 'POST', token: T, headers: key(), body: { disco: 'ikeja', meterNumber: '45012345678', amount: 1000 } });
+  check('test mode: real meter refused too', t.s === 503 && (await bal(uid)) === 10000, JSON.stringify(t.j));
+  t = await call('/api/vtu/airtime', { method: 'POST', token: T, headers: key(), body: { network: 1, phone: '08011111111', amount: 100 } });
+  check('test mode: WiseSub test number still works', t.s === 200 && t.j.success, JSON.stringify(t.j));
+  console.log(out.join('\n')); srv.kill(); await pool.end(); process.exit(out.some((l) => l.startsWith('FAIL')) ? 1 : 0);
+}
 
 // ---- catalogue ----
 let r = await call('/api/settings/pricing'); check('0% airtime markup stays 0 (was forced to 2)', r.j.airtime_markup === 0, JSON.stringify(r.j));
 r = await call('/api/vtu/data-plans/1', { token: T });
 const plans = r.j.plans || [];
-check('data plans come from WiseSub with markup, cheapest first', plans.length === 4 && plans[0].price === 275 && plans.find((p) => p.id === 'mtn-cg-1gb').price === 495, JSON.stringify(plans));
+check('data plans from WiseSub with markup, cheapest first; talk bundles and duplicate codes left out', plans.length === 4 && plans[0].price === 275 && plans.find((p) => p.id === 'mtn-cg-1gb').price === 495, JSON.stringify(plans));
 check('plan cards have size, validity and type', plans.find((p) => p.id === 'mtn-awoof-2gb')?.size === '2GB' && plans.find((p) => p.id === 'mtn-awoof-2gb')?.type === 'Awoof' && plans[0].validity === '30 days', JSON.stringify(plans));
 r = await call('/api/bills/electricity/discos'); check('discos from WiseSub', r.j.discos?.[0]?.id === 'ikeja', JSON.stringify(r.j));
 r = await call('/api/bills/cable/plans/dstv'); check('cable plans (raw price; app adds markup)', r.j.plans?.[0]?.price === 4400, JSON.stringify(r.j));
@@ -82,6 +92,10 @@ r = await call('/api/vtu/data', { method: 'POST', token: T, headers: key(), body
 check('data delivered at catalogue price + markup', r.s === 200 && r.j.success && (await bal(uid)) === 8705, JSON.stringify(r.j));
 last = calls.filter((c) => c.path === '/purchase').at(-1);
 check('WiseSub got the package code', last.body.package_code === 'mtn-cg-1gb' && last.body.service_type === 'data', JSON.stringify(last.body));
+r = await call('/api/vtu/data', { method: 'POST', token: T, headers: key(), body: { network: 1, phone: '08011111111', planId: 'mtn-dup-1gb' } });
+check('a package code WiseSub lists twice cannot be bought', r.s === 400 && (await bal(uid)) === 8705, JSON.stringify(r.j));
+r = await call('/api/vtu/data', { method: 'POST', token: T, headers: key(), body: { network: 1, phone: '08011111111', planId: 'mtn-cg-1gb', total: 400 } });
+check('data with a stale price shown → price_changed, nothing charged', r.s === 409 && (await bal(uid)) === 8705, JSON.stringify(r.j));
 r = await call('/api/vtu/data', { method: 'POST', token: T, headers: key(), body: { network: 1, phone: '08011111111', planId: 'nope' } });
 check('unknown plan refused before charging', r.s >= 400 && (await bal(uid)) === 8705, JSON.stringify(r.j));
 

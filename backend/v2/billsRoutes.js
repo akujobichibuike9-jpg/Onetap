@@ -41,6 +41,20 @@ export function mountBills(app, { pool, auth, limiter, checkMaintenance, checkPa
   };
   const checkStatus = (ref) => ws.status(ref);
 
+  // Only real data bundles, and never a package code WiseSub lists twice (we couldn't tell which one the customer meant).
+  const onlyOnce = (list, idOf) => { const n = new Map(); for (const p of list) n.set(idOf(p), (n.get(idOf(p)) || 0) + 1); return list.filter((p) => n.get(idOf(p)) === 1); };
+  const dataPackages = async (code) => onlyOnce((await ws.packages('data', code)).map(parsePlan)
+    .filter((p) => p.id && p.cost > 0 && /^\d+(\.\d+)?(MB|GB|TB)$/.test(p.size) && !/xtra\s?talk|xtra\s?data|minutes|mins\b/i.test(p.name)), (p) => p.id);
+  const cablePackages = async (code) => onlyOnce((await ws.packages('cabletv', code)).filter((p) => p.package_code && Number(p.price) > 0), (p) => p.package_code);
+
+  // In WiseSub test mode nothing is really delivered, so only their test numbers may buy (no real wallet gets charged for nothing).
+  const TEST_NUMBERS = new Set(['08011111111', '1212121212', '1111111111111', '1010101010101']);
+  const testMode = (res, target) => {
+    if (ws.env === 'live' || TEST_NUMBERS.has(String(target))) return false;
+    res.status(503).json({ error: 'This service is being set up and will be back shortly. You have not been charged.', code: 'test_mode' });
+    return true;
+  };
+
   // ---------- catalogue ----------
   app.get('/api/vtu/data-plans/:networkId', async (req, res) => {
     const net = NETS[Number(req.params.networkId)];
@@ -48,7 +62,7 @@ export function mountBills(app, { pool, auth, limiter, checkMaintenance, checkPa
     if (!ws.configured) return res.json({ plans: [], error: 'Data is being upgraded. Back shortly.' });
     try {
       const m = await markups();
-      const plans = (await ws.packages('data', net.code)).map(parsePlan).filter((p) => p.id && p.cost > 0)
+      const plans = (await dataPackages(net.code))
         .map((p) => ({ id: p.id, name: p.name, size: p.size, validity: p.validity, type: p.type, price: charge(p.cost, m.data).total }))
         .sort((a, b) => a.price - b.price);
       res.json({ plans, markup: m.data });
@@ -70,7 +84,7 @@ export function mountBills(app, { pool, auth, limiter, checkMaintenance, checkPa
   // Plain cost; the cable screen adds the markup it shows (and we charge the same).
   app.get('/api/bills/cable/plans/:providerId', async (req, res) => {
     if (!ws.configured) return res.json({ plans: [] });
-    try { res.json({ plans: (await ws.packages('cabletv', String(req.params.providerId))).map((p) => ({ id: p.package_code, name: p.package_name, price: Math.ceil(Number(p.price)) })).filter((p) => p.price > 0) }); }
+    try { res.json({ plans: (await cablePackages(String(req.params.providerId))).map((p) => ({ id: p.package_code, name: p.package_name, price: Math.ceil(Number(p.price)) })).filter((p) => p.price > 0) }); }
     catch (e) { console.error('[bills] cable plans:', e.message); res.json({ plans: [] }); }
   });
 
@@ -107,6 +121,7 @@ export function mountBills(app, { pool, auth, limiter, checkMaintenance, checkPa
       if (!Number.isFinite(face) || face < 50) return res.status(400).json({ error: 'Minimum airtime is ₦50' });
       if (face > 50000) return res.status(400).json({ error: 'Maximum airtime is ₦50,000' });
       if (!ws.configured) return notReady(res);
+      if (testMode(res, phone)) return;
       const c = charge(face, (await markups()).airtime);
       if (priceCheck(shown, c.total)) return res.status(409).json({ error: `The price changed to ₦${c.total.toLocaleString('en-NG')}. Please confirm again.`, code: 'price_changed', total: c.total });
       const desc = `${net.name} ₦${face.toLocaleString('en-NG')} airtime to ${phone}`;
@@ -120,15 +135,17 @@ export function mountBills(app, { pool, auth, limiter, checkMaintenance, checkPa
 
   app.post('/api/vtu/data', auth, limiter, checkMaintenance, checkPayments, checkService('data'), async (req, res) => {
     try {
-      const { network, phone, planId } = req.body || {};
+      const { network, phone, planId, total: shown } = req.body || {};
       const net = NETS[Number(network)];
       if (!net) return res.status(400).json({ error: 'Pick a network' });
       if (!PHONE.test(String(phone || ''))) return res.status(400).json({ error: 'Enter a valid 11-digit phone number' });
       if (!planId) return res.status(400).json({ error: 'Pick a data plan' });
       if (!ws.configured) return notReady(res);
-      const pk = (await ws.packages('data', net.code)).map(parsePlan).find((p) => p.id === planId);
+      if (testMode(res, phone)) return;
+      const pk = (await dataPackages(net.code)).find((p) => p.id === planId);
       if (!pk) return res.status(400).json({ error: 'That plan is no longer available. Please pick another.' });
       const c = charge(pk.cost, (await markups()).data);
+      if (priceCheck(shown, c.total)) return res.status(409).json({ error: `That plan now costs ₦${c.total.toLocaleString('en-NG')}. Please confirm again.`, code: 'price_changed', total: c.total });
       const desc = `${net.name} ${pk.size} data to ${phone}`;
       const s = await startOrder(pool, { userId: req.user.id, kind: 'data', category: 'data', chargeKobo: toKobo(c.total), profitKobo: toKobo(c.fee), description: desc, request: { network: net.name, phone, plan: pk.name, package: pk.id }, idempotencyKey: idem(req), provider: 'wisesub', reference: wiseRef() });
       if (s.existing) return existing(res, s.order);
@@ -146,6 +163,7 @@ export function mountBills(app, { pool, auth, limiter, checkMaintenance, checkPa
       if (!Number.isFinite(face) || face < 500) return res.status(400).json({ error: 'Minimum is ₦500' });
       if (face > 500000) return res.status(400).json({ error: 'Maximum is ₦500,000' });
       if (!ws.configured) return notReady(res);
+      if (testMode(res, meterNumber)) return;
       const c = charge(face, (await markups()).electricity);
       if (priceCheck(shown, c.total)) return res.status(409).json({ error: `The total changed to ₦${c.total.toLocaleString('en-NG')}. Please confirm again.`, code: 'price_changed', total: c.total });
       const type = meterType === 'postpaid' ? 'postpaid' : 'prepaid';
@@ -164,7 +182,8 @@ export function mountBills(app, { pool, auth, limiter, checkMaintenance, checkPa
       if (!provider || !/^\d{6,15}$/.test(String(smartcardNumber || ''))) return res.status(400).json({ error: 'Enter a valid smartcard number' });
       if (!planId) return res.status(400).json({ error: 'Pick a package' });
       if (!ws.configured) return notReady(res);
-      const pk = (await ws.packages('cabletv', String(provider))).find((p) => p.package_code === planId);
+      if (testMode(res, smartcardNumber)) return;
+      const pk = (await cablePackages(String(provider))).find((p) => p.package_code === planId);
       if (!pk) return res.status(400).json({ error: 'That package is no longer available. Please pick another.' });
       const c = charge(pk.price, (await markups()).cable);
       if (priceCheck(shown, c.total)) return res.status(409).json({ error: `The price changed to ₦${c.total.toLocaleString('en-NG')}. Please confirm again.`, code: 'price_changed', total: c.total });
@@ -182,7 +201,7 @@ export function mountBills(app, { pool, auth, limiter, checkMaintenance, checkPa
     const net = NETS[Number(network)];
     if (!net || !ws.configured) return [];
     const m = await markups();
-    return (await ws.packages('data', net.code)).map(parsePlan).filter((p) => p.id && p.cost > 0)
+    return (await dataPackages(net.code))
       .map((p) => ({ ...p, price: charge(p.cost, m.data).total })).sort((a, b) => a.price - b.price);
   };
   // Accepts an exact plan code, or a size like "1GB" (then the cheapest plan of that size).
