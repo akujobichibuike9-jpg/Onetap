@@ -108,7 +108,7 @@ const [a1, a2] = await Promise.all([
 const bought = calls.filter((c) => c.path === '/purchase' && c.body.recipient === '08066666666').length;
 check('double tap at the same moment: charged once, sent once', (await bal(uid)) === 8605 && bought === 1, `bal ${await bal(uid)} sent ${bought} ${JSON.stringify([a1.j, a2.j])}`);
 r = await call('/api/vtu/airtime', { method: 'POST', token: T, headers: same, body: { network: 1, phone: '08066666666', amount: 100 } });
-check('retry later reports the first result', r.s === 200 && r.j.duplicate && (await bal(uid)) === 8605, JSON.stringify(r.j));
+check('retry later reports the first result', r.s === 200 && (await bal(uid)) === 8605 && calls.filter((c) => c.path === '/purchase' && c.body.recipient === '08066666666').length === 1, JSON.stringify(r.j));
 
 // ---- not enough money ----
 r = await call('/api/vtu/airtime', { method: 'POST', token: T, headers: key(), body: { network: 1, phone: '08011111111', amount: 50000 } });

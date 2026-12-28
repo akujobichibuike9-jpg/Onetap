@@ -15,6 +15,7 @@ import { makeWiseSub } from './v2/wisesub.js';
 import { mountBills } from './v2/billsRoutes.js';
 import { mountStatements, initStatements } from './v2/statement.js';
 import { mountNumbers, initNumbers, smsPoolAdapter, fiveSimAdapter } from './v2/numbers.js';
+import { idempotency, initIdempotency } from './v2/idempotency.js';
 
 const app = express();
 
@@ -1345,6 +1346,21 @@ app.post('/api/webhook/monnify', express.raw({ type: 'application/json' }), asyn
 mountV2Webhooks(app, { pool, monnifySecret: MONNIFY_SECRET_KEY });
 
 app.use(express.json({ limit: '10mb' }));
+
+// Duplicate-request guard for every endpoint that moves money (v2/idempotency.js):
+// a retried or double-tapped request gets the first answer instead of running twice.
+app.use(idempotency({
+  pool, jwtSecret: JWT_SECRET,
+  paths: [
+    /^\/api\/vtu\/(airtime|data)$/, /^\/api\/bills\/(electricity|cable)\/pay$/,
+    /^\/api\/education\/purchase$/, /^\/api\/betting\/fund$/, /^\/api\/kyc\/verify\/[^/]+$/,
+    /^\/api\/(v2\/)?wallet\/transfer$/, /^\/api\/services\/studyhub\/purchase$/, /^\/api\/cbt\/purchase$/,
+    /^\/api\/sms(-pro)?\/(order|cancel\/[^/]+)$/, /^\/api\/ai\/execute$/,
+    /^\/api\/giftcards\/purchase$/, /^\/api\/international\/topup$/, /^\/api\/cards\/(create|[^/]+\/fund)$/,
+    /^\/api\/admin\/users\/[^/]+\/balance$/, /^\/api\/admin\/action-requests\/[^/]+\/approve$/, /^\/api\/subadmin\/request-action$/,
+    /^\/api\/v2\/admin\/wallet\/[^/]+\/adjust$/, /^\/api\/v2\/admin\/bills\/[^/]+$/,
+  ],
+}));
 app.set('trust proxy', 1);
 
 // Log all requests
@@ -3403,6 +3419,8 @@ app.get('/api/giftcards/categories', auth, (req, res) => {
 
 // Purchase gift card - FIXED to use sender currency
 app.post('/api/giftcards/purchase', auth, transactionLimiter, checkMaintenance, checkPayments, checkService('giftcards'), async (req, res) => {
+  // Switched off: this took real money (the feature is withdrawn or was never connected to a real provider).
+  return res.status(410).json({ error: 'Gift cards have been discontinued.', code: 'discontinued' });
   const { productId, amount, recipientEmail, recipientPhone, senderName } = req.body;
   
   try {
@@ -3802,6 +3820,8 @@ app.post('/api/international/fx-rate', auth, async (req, res) => {
 
 // Purchase international airtime
 app.post('/api/international/topup', auth, checkMaintenance, checkPayments, checkService('international'), async (req, res) => {
+  // Switched off: this took real money (the feature is withdrawn or was never connected to a real provider).
+  return res.status(410).json({ error: 'International top-up has been discontinued.', code: 'discontinued' });
   const client = await pool.connect();
   
   try {
@@ -4885,6 +4905,8 @@ app.get('/api/cards/settings', auth, async (req, res) => {
 
 // Create dollar card
 app.post('/api/cards/create', auth, async (req, res) => {
+  // Switched off: this took real money (the feature is withdrawn or was never connected to a real provider).
+  return res.status(410).json({ error: 'Dollar cards aren’t available yet.', code: 'discontinued' });
   try {
     const settings = await getSystemStatus();
     
@@ -4970,6 +4992,8 @@ app.post('/api/cards/create', auth, async (req, res) => {
 
 // Fund dollar card
 app.post('/api/cards/:id/fund', auth, async (req, res) => {
+  // Switched off: this took real money (the feature is withdrawn or was never connected to a real provider).
+  return res.status(410).json({ error: 'Dollar cards aren’t available yet.', code: 'discontinued' });
   try {
     const { amount_ngn } = req.body;
     const amount = parseFloat(amount_ngn);
@@ -7648,6 +7672,7 @@ initDB().then(async () => {
   try { await initV2(pool); } catch (e) { console.error('⚠️ v2 ledger setup failed (old API still running):', e.message); }
   try { await initStatements(pool); } catch (e) { console.error('⚠️ statements table setup failed:', e.message); }
   try { await initNumbers(pool); } catch (e) { console.error('⚠️ numbers columns setup failed:', e.message); }
+  try { await initIdempotency(pool); } catch (e) { console.error('⚠️ request_keys table setup failed:', e.message); }
   app.listen(PORT, () => console.log(`\n🚀 Server: http://localhost:${PORT}\n`));
 }).catch(e => {
   console.error('Failed:', e);

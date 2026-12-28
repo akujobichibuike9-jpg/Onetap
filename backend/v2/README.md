@@ -61,3 +61,20 @@ Railway variables: `WISESUB_API_KEY`, `WISESUB_API_SECRET`, `WISESUB_ENV` (`test
 In test mode WiseSub doesn't deliver anything real; use their test numbers (phone 08011111111, decoder 1212121212, meter 1111111111111).
 
 Tests: `test/bills.test.mjs` runs the real server.js against `test/fakewise.mjs` and a throwaway Postgres (40 checks).
+
+## Duplicate-request guard (idempotency.js)
+
+Every endpoint that moves money is behind one guard (the list is in server.js, next to `app.use(idempotency(...))`):
+airtime, data, electricity, cable, exam PINs, betting, KYC, transfers (old and v2), StudyHub, CBT, virtual numbers
+(order and cancel), PAY ENGINE actions, and the admin/sub-admin balance and approval endpoints.
+
+- With an `Idempotency-Key` header (or `idempotencyKey` in the body): the first request runs; repeats get the first
+  answer back with `Idempotent-Replay: true`, or `409 in_progress` while it's still running. A key reused for a
+  different request is refused (`422`).
+- Without a key: the same request from the same person to the same endpoint within 10 seconds of a successful or
+  still-running one is treated as a double tap and gets the first answer. Failed requests can be retried at once.
+- Keys are scoped to the signed-in user (or the admin key), and kept for 48 hours in `request_keys`.
+- The pay screen reuses one key for the same payment opened twice within 15 seconds, and waits out a `409 in_progress`.
+
+Switched off (410 `discontinued`): gift card purchase, international top-up, and dollar card create/fund
+(the dollar card was a stub that charged real money for made-up card numbers).

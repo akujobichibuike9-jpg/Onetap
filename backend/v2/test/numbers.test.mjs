@@ -27,7 +27,8 @@ const out = []; const check = (name, ok, extra = '') => out.push(`${ok ? 'PASS' 
 const bal = async (id) => Number((await db.query('SELECT balance FROM users WHERE id=$1', [id])).rows[0].balance);
 const ord = async (oid) => (await db.query('SELECT * FROM sms_orders WHERE order_id=$1', [oid])).rows[0];
 const mk = async (balance) => { const s = `${Date.now()}${Math.random().toString(36).slice(2, 6)}`; const id = (await db.query(`INSERT INTO users (first_name,last_name,email,phone,balance,virtual_account_ref,status) VALUES ('Num','User',$1,$2,$3,$4,'active') RETURNING id`, [`n${s}@t.ng`, `07${s.slice(-9)}`, balance, `REF${s}`])).rows[0].id; return { id, t: jwt.sign({ userId: id }, 'smoke-jwt') }; };
-const order = (u, service = 'whatsapp', pro = false, headers = {}) => call(`/api/sms${pro ? '-pro' : ''}/order`, { method: 'POST', token: u.t, headers, body: { service, country: pro ? 'england' : '1', service_name: service, country_name: pro ? 'England' : 'UK' } });
+let ok = 0;
+const order = (u, service = 'whatsapp', pro = false, headers = { 'idempotency-key': `buy-${ok++}` }) => call(`/api/sms${pro ? '-pro' : ''}/order`, { method: 'POST', token: u.t, headers, body: { service, country: pro ? 'england' : '1', service_name: service, country_name: pro ? 'England' : 'UK' } });
 
 const A = await mk(10000);
 // ---- standard: buy, code, no refund ----
@@ -53,6 +54,7 @@ r = await order(A); const o2 = r.j.order_id; b0 = await bal(A.id);
 const [c1, c2, c3] = await Promise.all([1, 2, 3].map(() => call(`/api/sms/cancel/${o2}`, { method: 'POST', token: A.t })));
 check('three cancel taps at once → refunded exactly once', (await bal(A.id)) === b0 + price && (await ord(o2)).status === 'cancelled', `bal ${await bal(A.id)} ${JSON.stringify([c1.j, c2.j, c3.j])}`);
 check('the other taps get a safe answer', [c1, c2, c3].every((x) => x.s === 200 || x.s === 409), JSON.stringify([c1.s, c2.s, c3.s]));
+await new Promise((res) => setTimeout(res, 11000));
 r = await call(`/api/sms/cancel/${o2}`, { method: 'POST', token: A.t }); check('cancel again later → no second refund', r.j.already === true && (await bal(A.id)) === b0 + price, JSON.stringify(r.j));
 
 // ---- cancel when the supplier can't be reached: keep the money held ----

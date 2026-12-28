@@ -3,10 +3,10 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useState } 
 
 const BASE = import.meta.env.VITE_API_URL || '/api';
 
-export async function adminFetch(key, path, { method = 'GET', body } = {}, base = '/admin') {
+export async function adminFetch(key, path, { method = 'GET', body, idemKey } = {}, base = '/admin') {
   const r = await fetch(`${BASE}${path.startsWith('/v2/') ? '' : base}${path}`, {
     method,
-    headers: { 'x-admin-key': key, ...(body ? { 'Content-Type': 'application/json' } : {}) },
+    headers: { 'x-admin-key': key, ...(body ? { 'Content-Type': 'application/json' } : {}), ...(idemKey ? { 'Idempotency-Key': idemKey } : {}) },
     body: body ? JSON.stringify(body) : undefined,
   });
   let data = {};

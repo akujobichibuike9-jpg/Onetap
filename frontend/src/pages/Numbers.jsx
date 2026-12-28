@@ -87,7 +87,7 @@ export default function Numbers({ pro = false }) {
     if (Number(price?.price_ngn || 0) > Number(user?.balance || 0)) return setError(`Not enough in your wallet. You have ${naira(user?.balance)}.`);
     setBusy(true); setError('');
     try {
-      const r = await api.post(`${B}/order`, { service: id(svc), country: id(cty), service_name: svc.name, country_name: cty.name }, { headers: { 'Idempotency-Key': `${Date.now()}-${Math.random().toString(36).slice(2, 10)}` } });
+      const r = await api.post(`${B}/order`, { service: id(svc), country: id(cty), service_name: svc.name, country_name: cty.name });
       setOrder({ order_id: r.data.order_id, phone_number: r.data.phone_number, service_name: svc.name, country_name: cty.name, cost_ngn: r.data.cost_ngn });
       setLeft(r.data.expires_in || (pro ? 900 : 1200)); setCode(''); setEnded(null); setStep('active'); watch(r.data.order_id); refreshUser();
     } catch (e) { setError(errMsg(e, 'Couldn’t get a number. You weren’t charged.')); }

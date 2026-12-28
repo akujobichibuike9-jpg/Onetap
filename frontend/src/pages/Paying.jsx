@@ -23,7 +23,17 @@ export default function Paying() {
   const [result, setResult] = useState(null);
   const [error, setError] = useState('');
   const started = useRef(false);
-  const key = useMemo(() => `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`, []);
+  // One key per payment: the same payment opened twice within 15s (a double tap) reuses the key, so the server runs it once.
+  const key = useMemo(() => {
+    const fp = JSON.stringify([state?.req?.url, state?.req?.body]);
+    let keys = {}; try { keys = JSON.parse(sessionStorage.getItem('ot_pay_keys') || '{}'); } catch { /* fresh */ }
+    const now = Date.now();
+    for (const k of Object.keys(keys)) if (now - keys[k].at > 15000) delete keys[k];
+    const k = keys[fp]?.key || `${now}-${Math.random().toString(36).slice(2, 10)}`;
+    keys[fp] = { key: k, at: keys[fp]?.at || now };
+    try { sessionStorage.setItem('ot_pay_keys', JSON.stringify(keys)); } catch { /* ignore */ }
+    return k;
+  }, [state]);
   const confetti = useMemo(() => Array.from({ length: 48 }, (_, i) => ({ c: look.c[i % 4], w: 7 + Math.random() * 9, round: Math.random() > .5, dx: (Math.random() - .5) * 460, up: 120 + Math.random() * 260, fall: 300 + Math.random() * 400, sp: Math.random() * 900 - 450, t: 1.3 + Math.random() * .6 })), [look.c]);
 
   useEffect(() => {
@@ -33,8 +43,17 @@ export default function Paying() {
     const t1 = setTimeout(() => setPhase('confirming'), 900);
     const body = { ...state.req.body, idempotencyKey: key };
     // New endpoints can name an old one to use if the server hasn't got the new route yet (a plain 404, no error code).
-    const send = () => api.post(state.req.url, body, { headers: { 'Idempotency-Key': key } }).catch((e) => {
-      if (state.req.fallbackUrl && e?.response?.status === 404 && !e.response.data?.code) return api.post(state.req.fallbackUrl, body);
+    const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+    const post = async (url, tries = 0) => {
+      try { return await api.post(url, body, { headers: { 'Idempotency-Key': key } }); }
+      catch (e) {
+        // The same payment is already running (a double tap): wait for its answer instead of running it again.
+        if (e?.response?.status === 409 && e.response.data?.code === 'in_progress' && tries < 45) { await wait(2000); return post(url, tries + 1); }
+        throw e;
+      }
+    };
+    const send = () => post(state.req.url).catch((e) => {
+      if (state.req.fallbackUrl && e?.response?.status === 404 && !e.response.data?.code) return post(state.req.fallbackUrl);
       throw e;
     });
     send()

@@ -86,7 +86,7 @@ function Approvals() {
         title={ask?.ok ? 'Approve and run it now?' : 'Reject this request?'}
         body={ask ? `${VERB[ask.r.action_type] || ask.r.action_type} ${ask.r.user_name}${ask.r.amount ? ` · ${naira(ask.r.amount)}` : ''}.${ask.ok ? ' This happens immediately.' : ''}` : ''}
         action={ask?.ok ? 'Approve' : 'Reject'}
-        onConfirm={async () => { await call(`/action-requests/${ask.r.id}/${ask.ok ? 'approve' : 'reject'}`, { method: 'POST' }); say(ask.ok ? 'Approved and done.' : 'Rejected.'); load(); loadCounts(); if (ask.ok) refresh(); }} />
+        onConfirm={async () => { await call(`/action-requests/${ask.r.id}/${ask.ok ? 'approve' : 'reject'}`, { method: 'POST', idemKey: `req-${ask.r.id}-${ask.ok ? 'approve' : 'reject'}` }); say(ask.ok ? 'Approved and done.' : 'Rejected.'); load(); loadCounts(); if (ask.ok) refresh(); }} />
     </>
   );
 }
