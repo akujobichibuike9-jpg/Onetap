@@ -1,6 +1,6 @@
 // Airtime, data, electricity and cable TV on WiseSub + the ledger order engine.
 // Same URLs and request shapes the app already uses, so the screens don't change.
-import { startOrder, runOrder, resolvePending, markDelivered, refundOrder } from './bills.js';
+import { startOrder, runOrder, resolvePending, markDelivered, refundOrder, statusCheckers } from './bills.js';
 import { parsePlan, wiseRef } from './wisesub.js';
 import { toKobo, toNaira, LedgerError } from './ledger.js';
 
@@ -40,6 +40,7 @@ export function mountBills(app, { pool, auth, limiter, checkMaintenance, checkPa
     return res.json({ success: true, pending: true, status: 'pending', duplicate: true, reference: o.reference, message: 'It’s still processing.' });
   };
   const checkStatus = (ref) => ws.status(ref);
+  statusCheckers.wisesub = checkStatus;
 
   // Only real data bundles, and never a package code WiseSub lists twice (we couldn't tell which one the customer meant).
   const onlyOnce = (list, idOf) => { const n = new Map(); for (const p of list) n.set(idOf(p), (n.get(idOf(p)) || 0) + 1); return list.filter((p) => n.get(idOf(p)) === 1); };
@@ -248,7 +249,7 @@ export function mountBills(app, { pool, auth, limiter, checkMaintenance, checkPa
       if (!['pending', 'needs_review'].includes(o.status)) return res.status(409).json({ error: `Order is already ${o.status}` });
       const action = req.body?.action;
       if (action === 'check') {
-        const s = await checkStatus(o.reference);
+        const s = await (statusCheckers[o.provider] || checkStatus)(o.reference);
         if (s === 'successful') await markDelivered(pool, o.id, { checked: true, by: 'admin' });
         else if (s === 'failed') await refundOrder(pool, o.id, 'Provider reported failure (admin check)');
         return res.json({ provider: s, status: (await pool.query('SELECT status FROM bill_orders WHERE id = $1', [o.id])).rows[0].status });
@@ -259,9 +260,9 @@ export function mountBills(app, { pool, auth, limiter, checkMaintenance, checkPa
     });
   }
 
-  setInterval(() => { resolvePending(pool, { checkStatus }).then((d) => d.length && console.log('[bills] settled pending:', d)).catch((e) => console.error('[bills] resolve:', e.message)); }, 60000).unref?.();
+  setInterval(() => { resolvePending(pool, { checkStatus, provider: 'wisesub' }).then((d) => d.length && console.log('[bills] settled pending:', d)).catch((e) => console.error('[bills] resolve:', e.message)); }, 60000).unref?.();
 
-  return { plansFor, findPlan, planGuide, resolvePending: () => resolvePending(pool, { checkStatus }) };
+  return { plansFor, findPlan, planGuide, resolvePending: () => resolvePending(pool, { checkStatus, provider: 'wisesub' }) };
 }
 
 export { NETS };

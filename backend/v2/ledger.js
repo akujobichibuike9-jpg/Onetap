@@ -14,6 +14,7 @@ export const SYS = {
   LEGACY: 'sys:legacy_bridge',        // balances and changes coming from the old code
   BILLS: 'sys:bills_clearing',        // money taken for bills (airtime, data, power, TV) until the provider delivers or we refund
   NUMBERS: 'sys:numbers_clearing',  // money held for virtual numbers until a code arrives or we refund
+  SALES: 'sys:sales',                // one-off purchases we fulfil ourselves (StudyHub, CBT access)
 };
 
 export const toKobo = (naira) => {

@@ -16,6 +16,9 @@ import { mountBills } from './v2/billsRoutes.js';
 import { mountStatements, initStatements } from './v2/statement.js';
 import { mountNumbers, initNumbers, smsPoolAdapter, fiveSimAdapter } from './v2/numbers.js';
 import { idempotency, initIdempotency } from './v2/idempotency.js';
+import { mountVtuAfrica } from './v2/vtuAfrica.js';
+import { SYS, withTx, lockWallet, _postWithin as ledgerPost, legacyRow, toKobo, toNaira, transfer as ledgerTransfer, adjust as ledgerAdjust, LedgerError } from './v2/ledger.js';
+import { startOrder, markDelivered, refundOrder } from './v2/bills.js';
 
 const app = express();
 
@@ -29,6 +32,7 @@ const SUB_ADMIN_PASSWORD = process.env.SUB_ADMIN_PASSWORD || 'support123';
 const DATABASE_URL = process.env.DATABASE_URL;
 const SUPABASE_URL = process.env.SUPABASE_URL;
 const SUPABASE_KEY = process.env.SUPABASE_ANON_KEY || process.env.SUPABASE_SERVICE_KEY;
+const KYC_BASE_URL = process.env.KYC_BASE_URL || 'https://checkmyninbvn.com.ng/api';
 const KYC_API_KEY = process.env.KYC_API_KEY;
 const OPENAI_API_KEY = process.env.OPENAI_API_KEY;
 const VTU_TOKEN = process.env.VTU_TOKEN;
@@ -1013,31 +1017,32 @@ async function creditWallet(userId, amount, category, desc, meta = {}) {
   }
 }
 
-async function debitWallet(userId, amount, category, desc, meta = {}, profit = 0) {
-  const c = await pool.connect();
+// Takes money from a wallet for something we provide ourselves (StudyHub, CBT access, ...), on the ledger.
+// The wallet row is locked for the whole step, so `before` (e.g. "already bought?") and `after` (e.g. grant access)
+// run in the same transaction as the charge: either all of it happens or none of it does.
+async function debitWallet(userId, amount, category, desc, meta = {}, profit = 0, { before, after } = {}) {
   try {
-    await c.query('BEGIN');
-    const u = await c.query('SELECT balance FROM users WHERE id=$1 FOR UPDATE', [userId]);
-    if (!u.rows[0]) throw new Error('User not found');
-    const oldBal = parseFloat(u.rows[0].balance);
-    if (oldBal < parseFloat(amount)) {
-      await c.query('ROLLBACK');
-      return { success: false, error: 'Insufficient balance' };
-    }
-    const newBal = oldBal - parseFloat(amount);
-    await c.query('UPDATE users SET balance=$1 WHERE id=$2', [newBal, userId]);
-    const ref = genRef('TX');
-    await c.query(
-      'INSERT INTO transactions (user_id, type, category, amount, profit, balance_before, balance_after, status, reference, description, metadata) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)',
-      [userId, 'debit', category, amount, profit, oldBal, newBal, 'completed', ref, desc, JSON.stringify(meta)]
-    );
-    await c.query('COMMIT');
-    return { success: true, reference: ref, newBalance: newBal };
+    const amountKobo = toKobo(amount);
+    if (!Number.isSafeInteger(amountKobo) || amountKobo <= 0) return { success: false, error: 'Invalid amount' };
+    const out = await withTx(pool, async (c) => {
+      const w = await lockWallet(c, userId);
+      if (before) { const stop = await before(c); if (stop) return { stop }; }
+      if (w.balanceKobo < amountKobo) return { insufficient: true };
+      const ref = genRef('TX');
+      const p = await ledgerPost(c, {
+        kind: 'purchase', userId, amountKobo, reference: ref, description: desc, metadata: { category, ...meta },
+        entries: [{ accountId: w.accountId, amountKobo: -amountKobo }, { account: SYS.SALES, amountKobo }],
+      });
+      await legacyRow(c, { userId, type: 'debit', category, amountKobo, profitKobo: toKobo(profit), balanceBeforeKobo: w.balanceKobo, balanceAfterKobo: p.balances[userId], reference: ref, description: desc, metadata: meta });
+      if (after) await after(c, ref);
+      return { ref, balanceKobo: p.balances[userId] };
+    });
+    if (out.stop) return { success: false, stop: out.stop };
+    if (out.insufficient) return { success: false, error: 'Insufficient balance' };
+    return { success: true, reference: out.ref, newBalance: toNaira(out.balanceKobo) };
   } catch (e) {
-    await c.query('ROLLBACK');
-    return { success: false, error: e.message };
-  } finally {
-    c.release();
+    console.error('debitWallet:', e.message);
+    return { success: false, error: e instanceof LedgerError ? e.message : 'Payment failed. You have not been charged.' };
   }
 }
 
@@ -2560,7 +2565,7 @@ const NETWORKS = [
 // VTU AFRICA EDUCATION PINS - WAEC, JAMB, NECO, NABTEB
 // ===========================================
 const VTUAFRICA_API_KEY = process.env.VTUAFRICA_API_KEY;
-const VTUAFRICA_BASE_URL = 'https://vtuafrica.com.ng/portal/api';
+const VTUAFRICA_BASE_URL = process.env.VTUAFRICA_BASE_URL || 'https://vtuafrica.com.ng/portal/api';
 
 // VTU Africa Education Service IDs
 const EDUCATION_PROVIDERS = [
@@ -2681,179 +2686,6 @@ app.get('/api/education/pins/:providerId', async (req, res) => {
 });
 
 // Purchase education pin - VTU Africa API
-app.post('/api/education/purchase', auth, transactionLimiter, checkMaintenance, checkPayments, checkService('education'), async (req, res) => {
-  try {
-    const { providerId, pinId, phone, quantity = 1, profileCode, email } = req.body;
-    
-    // Validate inputs
-    if (!providerId || !pinId) {
-      return res.status(400).json({ error: 'Provider and pin type required' });
-    }
-    
-    // Validate provider
-    const provider = EDUCATION_PROVIDERS.find(p => p.id === parseInt(providerId));
-    if (!provider) {
-      return res.status(400).json({ error: 'Invalid provider' });
-    }
-    
-    // Validate pin type
-    const pins = EDUCATION_PINS[parseInt(providerId)] || [];
-    const pin = pins.find(p => p.id === pinId);
-    if (!pin) {
-      return res.status(400).json({ error: 'Invalid pin type' });
-    }
-    
-    // JAMB requires profile code
-    if (pin.requiresProfile && !profileCode) {
-      return res.status(400).json({ error: 'JAMB Profile Code is required' });
-    }
-    
-    // Validate quantity (1-5)
-    const qty = Math.min(Math.max(parseInt(quantity) || 1, 1), 5);
-    
-    // Get pricing and calculate markup
-    const pricing = await getPricing();
-    const markupPercent = pricing.education_markup || 0;
-    const basePrice = pin.price * qty;
-    const markupAmount = Math.ceil(basePrice * (markupPercent / 100));
-    const totalPrice = basePrice + markupAmount;
-    
-    // Check balance
-    if (parseFloat(req.user.balance) < totalPrice) {
-      return res.status(400).json({ 
-        error: `Insufficient balance. Need ₦${totalPrice.toLocaleString()}${markupAmount > 0 ? ` (includes ₦${markupAmount} service fee)` : ''}` 
-      });
-    }
-    
-    // Check VTU Africa config
-    if (!VTUAFRICA_API_KEY) {
-      return res.status(400).json({ error: 'Education service not configured' });
-    }
-    
-    const recipientPhone = phone || req.user.phone;
-    const recipientEmail = email || req.user.email;
-    
-    console.log(`\n🎓 EDUCATION PIN PURCHASE (VTU Africa):`);
-    console.log(`🎓 Provider: ${provider.name}`);
-    console.log(`🎓 Product: ${pin.name}`);
-    console.log(`🎓 Product Code: ${pin.productCode}`);
-    console.log(`🎓 Quantity: ${qty}`);
-    console.log(`🎓 Base Price: ₦${basePrice} | Markup: ₦${markupAmount} (${markupPercent}%) | Total: ₦${totalPrice}`);
-    
-    try {
-      const ref = generateVTUAfricaRef();
-      
-      // Build query parameters - VTU Africa uses GET with query params
-      const params = new URLSearchParams({
-        apikey: VTUAFRICA_API_KEY,
-        service: pin.serviceID,
-        product_code: pin.productCode,
-        quantity: qty.toString(),
-        ref: ref
-      });
-      
-      // Add optional JAMB-specific params
-      if (pin.requiresProfile && profileCode) {
-        params.append('profilecode', profileCode);
-      }
-      if (recipientEmail) {
-        params.append('sender', recipientEmail);
-      }
-      if (recipientPhone) {
-        params.append('phone', recipientPhone);
-      }
-      
-      const apiUrl = `${VTUAFRICA_BASE_URL}/exam-pin/?${params.toString()}`;
-      console.log('🎓 VTU Africa URL:', apiUrl.replace(VTUAFRICA_API_KEY, '***'));
-      
-      // VTU Africa uses GET request
-      const apiRes = await axios.get(apiUrl, { timeout: 60000 });
-      
-      console.log('🎓 VTU Africa Response:', JSON.stringify(apiRes.data));
-      
-      const response = apiRes.data;
-      
-      // Success: code 101 and Status "Completed"
-      if (response.code === 101 || response.code === '101' || 
-          (response.description && response.description.Status === 'Completed')) {
-        
-        const desc = response.description || {};
-        
-        // Extract PIN - format is "WR23454<=>456786564" (PIN<=>Serial)
-        const pinsData = desc.pins || desc.pin || '';
-        let purchasedToken = pinsData;
-        let serialNumber = '';
-        
-        if (pinsData.includes('<=>')) {
-          const parts = pinsData.split('<=>');
-          purchasedToken = parts[0];
-          serialNumber = parts[1] || '';
-        }
-        
-        // Debit wallet
-        const d = await debitWallet(req.user.id, totalPrice, 'education', `${provider.name} - ${pin.name}`, { 
-          provider: provider.name, 
-          product: pin.name,
-          phone: recipientPhone,
-          quantity: qty,
-          basePrice, 
-          markupAmount,
-          vtuafricaRef: ref,
-          transactionId: desc.ReferenceID || ref
-        }, markupAmount);
-        
-        if (!d.success) {
-          console.log('🎓 ❌ Wallet debit failed after successful API call');
-          return res.status(400).json({ error: d.error });
-        }
-        
-        await logActivity(req.user.id, 'buy_education_pin', req, { 
-          provider: provider.name, 
-          product: pin.name,
-          amount: totalPrice, 
-          profit: markupAmount 
-        });
-        
-        console.log(`🎓 ✅ Success! PIN: ${purchasedToken} | Ref: ${d.reference}`);
-        
-        return res.json({ 
-          success: true, 
-          message: `${provider.name} ${pin.name} purchased successfully!`,
-          reference: d.reference,
-          pin: purchasedToken,
-          serial: serialNumber,
-          product: desc.ProductName || pin.name,
-          quantity: qty,
-          amount: totalPrice,
-          phone: recipientPhone,
-          newBalance: d.newBalance
-        });
-        
-      } else {
-        // Failed
-        const errorMsg = response.description?.message || 
-                        response.message || 
-                        response.description?.Status ||
-                        'Purchase failed. Please try again.';
-        console.log('🎓 ❌ Failed:', errorMsg);
-        return res.status(400).json({ error: errorMsg });
-      }
-      
-    } catch (apiErr) {
-      console.error('🎓 ❌ VTU Africa API Error:', apiErr.response?.data || apiErr.message);
-      const errorData = apiErr.response?.data;
-      const errorMsg = errorData?.description?.message || 
-                       errorData?.message || 
-                       'Service temporarily unavailable. Please try again.';
-      return res.status(400).json({ error: errorMsg });
-    }
-    
-  } catch (e) {
-    console.error('🎓 Server Error:', e);
-    res.status(500).json({ error: 'Purchase failed' });
-  }
-});
-
 // Get transaction status (for pending transactions) - VTU Africa
 app.get('/api/education/status/:requestId', auth, async (req, res) => {
   try {
@@ -3058,168 +2890,10 @@ app.get('/api/betting/verify', auth, async (req, res) => {
 });
 
 // Fund betting account
-app.post('/api/betting/fund', auth, checkMaintenance, checkPayments, checkService('betting'), async (req, res) => {
-  try {
-    const { service, userid, amount, phone } = req.body;
-    
-    if (!service || !userid || !amount) {
-      return res.status(400).json({ error: 'Service, User ID and amount required' });
-    }
-    
-    if (!VTUAFRICA_API_KEY) {
-      return res.status(400).json({ error: 'Betting service not configured' });
-    }
-    
-    // Validate provider
-    const provider = BETTING_PROVIDERS.find(p => p.id === service.toLowerCase());
-    if (!provider) {
-      return res.status(400).json({ error: 'Invalid betting platform' });
-    }
-    
-    // Validate amount (minimum ₦100)
-    const fundAmount = parseFloat(amount);
-    if (isNaN(fundAmount) || fundAmount < 100) {
-      return res.status(400).json({ error: 'Minimum funding amount is ₦100' });
-    }
-    
-    // Get pricing and calculate markup
-    const pricing = await getPricing();
-    const markupPercent = pricing.betting_markup || 0;
-    const markupAmount = Math.ceil(fundAmount * (markupPercent / 100));
-    const totalPrice = fundAmount + markupAmount;
-    
-    // Check balance
-    if (parseFloat(req.user.balance) < totalPrice) {
-      return res.status(400).json({ 
-        error: `Insufficient balance. Need ₦${totalPrice.toLocaleString()}${markupAmount > 0 ? ` (includes ₦${markupAmount} service fee)` : ''}` 
-      });
-    }
-    
-    console.log(`\n🎰 BETTING ACCOUNT FUNDING:`);
-    console.log(`🎰 Service: ${provider.name}`);
-    console.log(`🎰 User ID: ${userid}`);
-    console.log(`🎰 Amount: ₦${fundAmount} | Markup: ₦${markupAmount} (${markupPercent}%) | Total: ₦${totalPrice}`);
-    
-    try {
-      const ref = generateVTUAfricaRef();
-      
-      const params = new URLSearchParams({
-        apikey: VTUAFRICA_API_KEY,
-        service: service.toLowerCase(),
-        userid: userid,
-        amount: fundAmount.toString(),
-        ref: ref
-      });
-      
-      if (phone) {
-        params.append('phone', phone);
-      }
-      
-      const apiUrl = `${VTUAFRICA_BASE_URL}/betpay?${params.toString()}`;
-      console.log('🎰 Fund URL:', apiUrl.replace(VTUAFRICA_API_KEY, '***'));
-      
-      // Get raw response text - VTU Africa sometimes returns concatenated JSON
-      const apiRes = await axios.get(apiUrl, { 
-        timeout: 60000,
-        responseType: 'text',
-        transformResponse: [(data) => data]
-      });
-      
-      const rawResponse = apiRes.data;
-      console.log('🎰 Raw Fund Response:', rawResponse);
-      
-      // Try to find and parse the success JSON (with code: 101)
-      let response = null;
-      
-      if (typeof rawResponse === 'string' && rawResponse.includes('}{')) {
-        const parts = rawResponse.split('}{');
-        for (let i = 0; i < parts.length; i++) {
-          let jsonStr = parts[i];
-          if (i > 0) jsonStr = '{' + jsonStr;
-          if (i < parts.length - 1) jsonStr = jsonStr + '}';
-          
-          try {
-            const parsed = JSON.parse(jsonStr);
-            if (parsed.code === 101 || parsed.code === '101') {
-              response = parsed;
-              break;
-            }
-          } catch (e) {}
-        }
-      }
-      
-      if (!response) {
-        try {
-          response = typeof rawResponse === 'string' ? JSON.parse(rawResponse) : rawResponse;
-        } catch (e) {
-          console.error('🎰 Failed to parse fund response');
-          return res.status(400).json({ error: 'Invalid response from service' });
-        }
-      }
-      
-      console.log('🎰 Parsed Fund Response:', JSON.stringify(response));
-      
-      if (response.code === 101 || response.code === '101') {
-        const desc = response.description || {};
-        
-        // Debit wallet
-        const d = await debitWallet(req.user.id, totalPrice, 'betting', `${provider.name} Funding - ${userid}`, { 
-          provider: provider.name, 
-          service: service,
-          userid: userid,
-          fundAmount,
-          markupAmount,
-          vtuafricaRef: ref,
-          transactionId: desc.ReferenceID || ref,
-          charge: desc.Charge || 0
-        }, markupAmount);
-        
-        if (!d.success) {
-          console.log('🎰 ❌ Wallet debit failed after successful API call');
-          return res.status(400).json({ error: d.error });
-        }
-        
-        await logActivity(req.user.id, 'fund_betting_account', req, { 
-          provider: provider.name, 
-          userid: userid,
-          amount: fundAmount, 
-          profit: markupAmount 
-        });
-        
-        console.log(`🎰 ✅ Success! Funded ₦${fundAmount} to ${userid} | Ref: ${d.reference}`);
-        
-        return res.json({ 
-          success: true, 
-          message: `Successfully funded ₦${fundAmount.toLocaleString()} to your ${provider.name} account!`,
-          reference: d.reference,
-          provider: provider.name,
-          userid: userid,
-          amount: fundAmount,
-          totalCharged: totalPrice,
-          newBalance: d.newBalance
-        });
-        
-      } else {
-        const errorMsg = response.description?.message || 
-                        response.message || 
-                        'Funding failed. Please try again.';
-        console.log('🎰 ❌ Failed:', errorMsg);
-        return res.status(400).json({ error: errorMsg });
-      }
-      
-    } catch (apiErr) {
-      console.error('🎰 ❌ VTU Africa API Error:', apiErr.response?.data || apiErr.message);
-      const errorData = apiErr.response?.data;
-      const errorMsg = errorData?.description?.message || 
-                       errorData?.message || 
-                       'Service temporarily unavailable. Please try again.';
-      return res.status(400).json({ error: errorMsg });
-    }
-    
-  } catch (e) {
-    console.error('🎰 Server Error:', e);
-    res.status(500).json({ error: 'Funding failed' });
-  }
+// Exam PINs and betting top-ups: VTU Africa on the ledger order engine (v2/vtuAfrica.js).
+mountVtuAfrica(app, {
+  pool, auth, limiter: transactionLimiter, checkMaintenance, checkPayments, checkService, getPricing, axios, logActivity,
+  apiKey: () => VTUAFRICA_API_KEY, baseUrl: VTUAFRICA_BASE_URL, providers: EDUCATION_PROVIDERS, pins: EDUCATION_PINS, betting: BETTING_PROVIDERS, genRef: generateVTUAfricaRef,
 });
 
 // ===========================================
@@ -4038,14 +3712,9 @@ app.post('/api/kyc/verify/:serviceId', auth, checkMaintenance, checkPayments, ch
     
     // Get dynamic pricing
     const pricing = await getPricing();
-    const kycProfit = pricing.kyc_profit || 50;
+    const kycProfit = Number(pricing.kyc_profit ?? 50);
     const basePrices = { 'nin': 150, 'nin-phone': 200, 'nin-demography': 250, 'bvn': 100, 'bvn-phone': 150 };
     const price = (basePrices[serviceId] || 150) + kycProfit;
-    
-    // Check balance
-    if (parseFloat(req.user.balance) < price) {
-      return res.status(400).json({ error: `Insufficient balance. Need ₦${price}` });
-    }
     
     // Build request body based on service type
     let requestBody = { consent: true };
@@ -4082,69 +3751,61 @@ app.post('/api/kyc/verify/:serviceId', auth, checkMaintenance, checkPayments, ch
       lookupInput = bvn;
     }
     
-    let responseData = null;
-    
-    // Call API
-    if (KYC_API_KEY) {
-      console.log(`\n🔍 ========== KYC REQUEST ==========`);
-      console.log(`🔍 Service: ${serviceId}`);
-      console.log(`🔍 Endpoint: https://checkmyninbvn.com.ng/api${service.endpoint}`);
-      console.log('🔍 Request body:', JSON.stringify(requestBody));
-      
-      try {
-        const apiRes = await axios({
-          method: 'POST',
-          url: `https://checkmyninbvn.com.ng/api${service.endpoint}`,
-          headers: { 'Content-Type': 'application/json', 'x-api-key': KYC_API_KEY },
-          data: requestBody,
-          timeout: 60000
-        });
-        
-        console.log('🔍 Full API Response:', JSON.stringify(apiRes.data, null, 2));
-        
-        if (apiRes.data?.status === 'success') {
-          responseData = apiRes.data?.data || apiRes.data;
-          
-          if (!apiRes.data?.data) {
-            const { status, message, reportID, ...actualData } = responseData;
-            responseData = actualData;
-          }
-          
-          console.log(`🔍 ✅ Success!`);
-        } else if (apiRes.data?.status === 'error') {
-          console.log('🔍 ❌ API Error:', apiRes.data?.message);
-          return res.status(400).json({ error: apiRes.data?.message || 'Verification failed' });
-        } else {
-          console.log('🔍 ❌ Unknown response:', apiRes.data);
-          return res.status(400).json({ error: 'Unexpected API response' });
-        }
-      } catch (e) {
-        console.error('🔍 ❌ API Exception:', e.response?.data || e.message);
-        return res.status(400).json({ error: e.response?.data?.message || 'Verification failed. Please try again.' });
-      }
-    } else {
+    if (!KYC_API_KEY) {
       // No provider configured: refuse instead of returning sample data (and never charge).
-      console.log('🔍 ❌ KYC_API_KEY is not set; refusing KYC request');
       return res.status(503).json({ error: 'ID checks are not available right now. You have not been charged.' });
     }
-    
-    // Debit wallet
-    const d = await debitWallet(req.user.id, price, 'kyc', `KYC: ${service.name}`, { service: serviceId, input: lookupInput }, kycProfit);
-    if (!d.success) return res.status(400).json({ error: d.error });
-    
-    // Save record
+
+    // Charge first (ledger order), then look up. If the lookup fails or doesn't answer, the money comes straight back.
+    let order;
+    try {
+      const s = await startOrder(pool, {
+        userId: req.user.id, kind: 'kyc', category: 'kyc', chargeKobo: toKobo(price), profitKobo: toKobo(kycProfit), description: `KYC: ${service.name}`,
+        request: { service: serviceId }, idempotencyKey: req.get('idempotency-key') || req.body?.idempotencyKey || null, provider: 'checkmyninbvn',
+      });
+      if (s.existing) {
+        const rec = (await pool.query('SELECT result_data FROM kyc_records WHERE reference = $1 AND user_id = $2', [s.order.reference, req.user.id])).rows[0];
+        if (s.order.status === 'successful' && rec) return res.json({ success: true, data: rec.result_data, amountCharged: price, reference: s.order.reference, duplicate: true });
+        return res.status(400).json({ error: 'That check didn’t go through. Your money was refunded.', refunded: true });
+      }
+      order = { ...s.order, balanceKobo: s.balanceKobo };
+    } catch (e) {
+      if (e instanceof LedgerError) return res.status(e.status || 400).json({ error: e.code === 'insufficient_funds' ? `Insufficient balance. Need ₦${price}` : e.message });
+      throw e;
+    }
+
+    let responseData = null, failMsg = null;
+    try {
+      const apiRes = await axios({
+        method: 'POST', url: `${KYC_BASE_URL}${service.endpoint}`,
+        headers: { 'Content-Type': 'application/json', 'x-api-key': KYC_API_KEY }, data: requestBody, timeout: 60000,
+      });
+      if (apiRes.data?.status === 'success') {
+        responseData = apiRes.data?.data || apiRes.data;
+        if (!apiRes.data?.data) { const { status, message, reportID, ...actualData } = responseData; responseData = actualData; }
+      } else {
+        failMsg = apiRes.data?.message || (apiRes.data?.status === 'error' ? 'Verification failed' : 'Unexpected answer from the ID service');
+      }
+    } catch (e) {
+      console.error('🔍 KYC API error:', e.response?.data?.message || e.message);
+      failMsg = e.response?.data?.message || 'Verification failed. Please try again.';
+    }
+
+    if (!responseData) {
+      await refundOrder(pool, order.id, `KYC: ${failMsg}`);
+      return res.status(400).json({ error: `${failMsg} You have not been charged.`, refunded: true });
+    }
+    await markDelivered(pool, order.id, { service: serviceId }); // the person's details stay in kyc_records only
     try {
       await pool.query(
         'INSERT INTO kyc_records (user_id, service_type, lookup_input, result_data, status, amount, reference) VALUES ($1,$2,$3,$4,$5,$6,$7)',
-        [req.user.id, serviceId, lookupInput, JSON.stringify(responseData), 'success', price, d.reference]
+        [req.user.id, serviceId, lookupInput, JSON.stringify(responseData), 'success', price, order.reference]
       );
     } catch (dbErr) {
       console.log('KYC record save error:', dbErr.message);
     }
-    
     await logActivity(req.user.id, 'kyc_verify', req, { service: serviceId });
-    
-    res.json({ success: true, data: responseData, amountCharged: price, newBalance: d.newBalance, reference: d.reference });
+    res.json({ success: true, data: responseData, amountCharged: price, newBalance: toNaira(order.balanceKobo), reference: order.reference });
   } catch (e) {
     console.error('KYC Error:', e);
     res.status(500).json({ error: 'Verification failed' });
@@ -4612,44 +4273,22 @@ app.post('/api/ai/execute', auth, async (req, res) => {
       const recipientName = `${recipient.first_name} ${recipient.last_name}`;
       const senderName = `${user.first_name} ${user.last_name}`;
       
-      // Process transfer
-      const client = await pool.connect();
+      // One locked ledger step: the balance check and the transfer can't be split by another payment.
       try {
-        await client.query('BEGIN');
-        
-        // Debit sender
-        await client.query('UPDATE users SET balance = balance - $1 WHERE id = $2', [transferAmount, user.id]);
-        // Credit recipient
-        await client.query('UPDATE users SET balance = balance + $1 WHERE id = $2', [transferAmount, recipient.id]);
-        
-        const reference = 'TRF' + Date.now() + Math.random().toString(36).substr(2, 6).toUpperCase();
-        
-        // Get balances for transaction records
-        const senderBal = await client.query('SELECT balance FROM users WHERE id = $1', [user.id]);
-        const newBalance = parseFloat(senderBal.rows[0].balance);
-        
-        // Record transactions
-        await client.query('INSERT INTO transactions (user_id, type, category, amount, description, status, reference, balance_after) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)',
-          [user.id, 'debit', 'transfer', transferAmount, `Transfer to ${recipientName}${note ? ': ' + note : ''} (via PAY ENGINE)`, 'completed', reference, newBalance]);
-        await client.query('INSERT INTO transactions (user_id, type, category, amount, description, status, reference) VALUES ($1, $2, $3, $4, $5, $6, $7)',
-          [recipient.id, 'credit', 'transfer', transferAmount, `Transfer from ${senderName}${note ? ': ' + note : ''}`, 'completed', reference + '-R']);
-        
-        await client.query('COMMIT');
-        
-        await logActivity(user.id, 'ai_transfer', req, { recipient: recipientName, amount: transferAmount });
-        
-        console.log(`💸 AI Transfer: ${senderName} → ${recipientName} ₦${transferAmount}`);
-        return res.json({ 
-          success: true, 
-          message: `✅ Done! ₦${transferAmount.toLocaleString()} sent to ${recipientName}! Your new balance is ₦${newBalance.toLocaleString()} 🎉`,
-          newBalance
+        const out = await ledgerTransfer(pool, { senderId: user.id, recipientId: recipient.id, amountKobo: toKobo(transferAmount), note: note ? `${note} (via PAY ENGINE)` : 'via PAY ENGINE',
+          idempotencyKey: `ai:${recipient.id}:${transferAmount}:${Math.floor(Date.now() / 60000)}` });
+        const newBalance = out.balanceKobo != null ? toNaira(out.balanceKobo) : undefined;
+        if (!out.duplicate) await logActivity(user.id, 'ai_transfer', req, { recipient: recipientName, amount: transferAmount });
+        console.log(`💸 AI Transfer: ${senderName} → ${recipientName} ₦${transferAmount}${out.duplicate ? ' (repeat, not sent again)' : ''}`);
+        return res.json({
+          success: true,
+          message: out.duplicate ? `That transfer of ₦${transferAmount.toLocaleString()} to ${recipientName} already went through.` : `✅ Done! ₦${transferAmount.toLocaleString()} sent to ${recipientName}!${newBalance != null ? ` Your new balance is ₦${newBalance.toLocaleString()} 🎉` : ''}`,
+          newBalance,
         });
       } catch (txErr) {
-        await client.query('ROLLBACK');
+        if (txErr instanceof LedgerError) return res.json({ success: false, message: txErr.code === 'insufficient_funds' ? `Insufficient balance to send ₦${transferAmount.toLocaleString()}.` : txErr.message });
         console.error('Transfer error:', txErr);
         return res.json({ success: false, message: 'Transfer failed. Please try again!' });
-      } finally {
-        client.release();
       }
     }
     
@@ -5716,48 +5355,21 @@ app.patch('/api/admin/users/:id/status', adminAuth, async (req, res) => {
   }
 });
 
+// Admin credit/debit: a ledger adjustment (locked, never overwrites a balance, never goes below zero).
 app.post('/api/admin/users/:id/balance', adminAuth, async (req, res) => {
   try {
-    const { type, amount, reason } = req.body;
-    const userId = req.params.id;
-    
-    if (!['credit', 'debit'].includes(type)) {
-      return res.status(400).json({ error: 'Invalid type' });
-    }
-    if (!amount || amount <= 0) {
-      return res.status(400).json({ error: 'Invalid amount' });
-    }
-    if (!reason) {
-      return res.status(400).json({ error: 'Reason required' });
-    }
-    
-    const user = await pool.query('SELECT * FROM users WHERE id=$1', [userId]);
-    if (!user.rows[0]) {
-      return res.status(404).json({ error: 'User not found' });
-    }
-    
-    const currentBalance = parseFloat(user.rows[0].balance);
-    
-    if (type === 'debit' && currentBalance < amount) {
-      return res.status(400).json({ error: 'Insufficient balance' });
-    }
-    
-    const newBalance = type === 'credit' 
-      ? currentBalance + amount 
-      : currentBalance - amount;
-    
-    await pool.query('UPDATE users SET balance=$1 WHERE id=$2', [newBalance, userId]);
-    
-    const ref = `ADM${Date.now()}${Math.random().toString(36).substr(2, 4).toUpperCase()}`;
-    await pool.query(
-      'INSERT INTO transactions (user_id, type, amount, category, description, reference, balance_before, balance_after, status) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)',
-      [userId, type, amount, 'admin', `Admin ${type}: ${reason}`, ref, currentBalance, newBalance, 'success']
-    );
-    
-    console.log(`💰 Admin ${type}: ${user.rows[0].email} | ₦${amount} | ${reason}`);
-    
-    res.json({ success: true, newBalance });
+    const { type, amount, reason } = req.body || {};
+    const userId = Number(req.params.id);
+    if (!['credit', 'debit'].includes(type)) return res.status(400).json({ error: 'Invalid type' });
+    if (!(Number(amount) > 0)) return res.status(400).json({ error: 'Invalid amount' });
+    if (!String(reason || '').trim()) return res.status(400).json({ error: 'Reason required' });
+    const u = await pool.query('SELECT email FROM users WHERE id = $1', [userId]);
+    if (!u.rows[0]) return res.status(404).json({ error: 'User not found' });
+    const out = await ledgerAdjust(pool, { userId, direction: type, amountKobo: toKobo(amount), reason: String(reason).trim(), idempotencyKey: req.get('idempotency-key') || null, actor: 'admin' });
+    console.log(`💰 Admin ${type}: ${u.rows[0].email} | ₦${amount} | ${reason}`);
+    res.json({ success: true, duplicate: out.duplicate, reference: out.reference, newBalance: out.balanceKobo != null ? toNaira(out.balanceKobo) : undefined });
   } catch (e) {
+    if (e instanceof LedgerError) return res.status(e.status || 400).json({ error: e.message, code: e.code });
     console.error('Admin balance error:', e);
     res.status(500).json({ error: 'Failed' });
   }
@@ -6622,26 +6234,21 @@ app.post('/api/admin/action-requests/:id/approve', adminAuth, async (req, res) =
     if (requestResult.rows.length === 0) return res.status(404).json({ error: 'Request not found' });
     const request = requestResult.rows[0];
     if (request.status !== 'pending') return res.status(400).json({ error: `Request already ${request.status}` });
+    // Claim it: of two approvals at the same moment, only one gets past this line.
+    const claimed = await pool.query("UPDATE subadmin_action_requests SET status = 'approving' WHERE id = $1 AND status = 'pending' RETURNING id", [id]);
+    if (!claimed.rows.length) return res.status(409).json({ error: 'This request is already being handled' });
 
     // Execute the action
     const { action_type, target_user_id, amount } = request;
 
-    if (action_type === 'credit') {
-      await pool.query('UPDATE users SET balance = balance + $1 WHERE id = $2', [amount, target_user_id]);
-      const user = await pool.query('SELECT balance FROM users WHERE id = $1', [target_user_id]);
-      await pool.query(
-        `INSERT INTO transactions (user_id, type, category, amount, status, reference, description, balance_before, balance_after)
-         VALUES ($1, 'credit', 'admin', $2, 'success', $3, $4, $5, $6)`,
-        [target_user_id, amount, `SUBADMIN-CREDIT-${id}`, `Admin credit (via support): ${request.reason}`, parseFloat(user.rows[0].balance) - amount, user.rows[0].balance]
-      );
-    } else if (action_type === 'debit') {
-      await pool.query('UPDATE users SET balance = balance - $1 WHERE id = $2', [amount, target_user_id]);
-      const user = await pool.query('SELECT balance FROM users WHERE id = $1', [target_user_id]);
-      await pool.query(
-        `INSERT INTO transactions (user_id, type, category, amount, status, reference, description, balance_before, balance_after)
-         VALUES ($1, 'debit', 'admin', $2, 'success', $3, $4, $5, $6)`,
-        [target_user_id, amount, `SUBADMIN-DEBIT-${id}`, `Admin debit (via support): ${request.reason}`, parseFloat(user.rows[0].balance) + amount, user.rows[0].balance]
-      );
+    if (action_type === 'credit' || action_type === 'debit') {
+      try {
+        await ledgerAdjust(pool, { userId: Number(target_user_id), direction: action_type, amountKobo: toKobo(amount), reason: `${request.reason || 'support request'} (via support #${id})`, idempotencyKey: `subadmin-request:${id}`, actor: 'support' });
+      } catch (e) {
+        await pool.query("UPDATE subadmin_action_requests SET status = 'pending' WHERE id = $1 AND status = 'approving'", [id]);
+        if (e instanceof LedgerError) return res.status(e.status || 400).json({ error: e.message, code: e.code });
+        throw e;
+      }
     } else if (action_type === 'suspend') {
       await pool.query("UPDATE users SET status = 'blocked' WHERE id = $1", [target_user_id]);
     } else if (action_type === 'activate') {
@@ -6661,6 +6268,8 @@ app.post('/api/admin/action-requests/:id/approve', adminAuth, async (req, res) =
     res.json({ success: true });
   } catch (e) {
     console.error('Admin approve error:', e.message);
+    // Let it be approved again; any money step already done has a fixed key, so it won't run twice.
+    await pool.query("UPDATE subadmin_action_requests SET status = 'pending' WHERE id = $1 AND status = 'approving'", [req.params.id]).catch(() => {});
     res.status(500).json({ error: 'Failed to approve request' });
   }
 });
@@ -6721,50 +6330,18 @@ app.post('/api/wallet/find-user', auth, async (req, res) => {
 });
 
 // P2P Transfer - Send Money
-app.post('/api/wallet/transfer', auth, transactionLimiter, async (req, res) => {
-  const client = await pool.connect();
+// Older app versions send money here. Same ledger transfer as /api/v2/wallet/transfer: one locked step, no overdraft.
+app.post('/api/wallet/transfer', auth, transactionLimiter, checkPayments, async (req, res) => {
   try {
-    const { recipientId, amount, note } = req.body;
-    const senderId = req.user.id;
+    const { recipientId, amount, note } = req.body || {};
     if (!recipientId || !amount) return res.status(400).json({ error: 'Recipient and amount required' });
-    const transferAmount = parseFloat(amount);
-    if (transferAmount < 100) return res.status(400).json({ error: 'Minimum transfer is ₦100' });
-    if (transferAmount > 1000000) return res.status(400).json({ error: 'Maximum transfer is ₦1,000,000' });
-    if (parseInt(recipientId) === senderId) return res.status(400).json({ error: 'Cannot transfer to yourself' });
-    
-    await client.query('BEGIN');
-    const senderRes = await client.query('SELECT id, first_name, last_name, balance FROM users WHERE id = $1 FOR UPDATE', [senderId]);
-    if (senderRes.rows.length === 0) { await client.query('ROLLBACK'); return res.status(404).json({ error: 'Sender not found' }); }
-    const sender = senderRes.rows[0];
-    const senderName = `${sender.first_name} ${sender.last_name}`;
-    if (parseFloat(sender.balance) < transferAmount) { await client.query('ROLLBACK'); return res.status(400).json({ error: 'Insufficient balance' }); }
-    
-    const recipientRes = await client.query('SELECT id, first_name, last_name, balance FROM users WHERE id = $1 FOR UPDATE', [recipientId]);
-    if (recipientRes.rows.length === 0) { await client.query('ROLLBACK'); return res.status(404).json({ error: 'Recipient not found' }); }
-    const recipient = recipientRes.rows[0];
-    const recipientName = `${recipient.first_name} ${recipient.last_name}`;
-    
-    await client.query('UPDATE users SET balance = balance - $1 WHERE id = $2', [transferAmount, senderId]);
-    await client.query('UPDATE users SET balance = balance + $1 WHERE id = $2', [transferAmount, recipientId]);
-    
-    const reference = 'TRF' + Date.now() + Math.random().toString(36).substr(2, 6).toUpperCase();
-    const senderBalAfter = parseFloat(sender.balance) - transferAmount;
-    const recipientBalAfter = parseFloat(recipient.balance) + transferAmount;
-    
-    await client.query('INSERT INTO transactions (user_id, type, category, amount, description, status, reference, balance_before, balance_after) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)',
-      [senderId, 'debit', 'transfer', transferAmount, 'Transfer to ' + recipientName + (note ? ': ' + note : ''), 'completed', reference, sender.balance, senderBalAfter]);
-    await client.query('INSERT INTO transactions (user_id, type, category, amount, description, status, reference, balance_before, balance_after) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)',
-      [recipientId, 'credit', 'transfer', transferAmount, 'Transfer from ' + senderName + (note ? ': ' + note : ''), 'completed', reference + '-R', recipient.balance, recipientBalAfter]);
-    
-    await client.query('COMMIT');
-    console.log('💸 P2P Transfer:', senderName, '->', recipientName, '₦' + transferAmount);
-    res.json({ success: true, message: '₦' + transferAmount.toLocaleString() + ' sent to ' + recipientName, reference, newBalance: senderBalAfter });
-  } catch (error) {
-    await client.query('ROLLBACK');
-    console.error('Transfer error:', error);
+    const out = await ledgerTransfer(pool, { senderId: req.user.id, recipientId: Number(recipientId), amountKobo: toKobo(amount), note, idempotencyKey: req.get('idempotency-key') || req.body?.idempotencyKey || null });
+    console.log('💸 P2P Transfer:', req.user.id, '->', recipientId, '₦' + amount);
+    res.json({ success: true, duplicate: out.duplicate, message: `₦${Number(amount).toLocaleString('en-NG')} sent to ${out.recipientName || 'recipient'}`, reference: out.reference, newBalance: out.balanceKobo != null ? toNaira(out.balanceKobo) : undefined });
+  } catch (e) {
+    if (e instanceof LedgerError) return res.status(e.status || 400).json({ error: e.message, code: e.code });
+    console.error('Transfer error:', e);
     res.status(500).json({ error: 'Transfer failed' });
-  } finally {
-    client.release();
   }
 });
 
@@ -6801,40 +6378,14 @@ app.post('/api/services/studyhub/purchase', auth, transactionLimiter, async (req
   try {
     const userId = req.user.id;
     const price = 1000;
-    
-    // Check if already purchased
-    const existing = await pool.query(
-      "SELECT id FROM transactions WHERE user_id = $1 AND category = 'studyhub' AND status = 'completed' LIMIT 1",
-      [userId]
-    );
-    
-    if (existing.rows.length > 0) {
-      // Already has access - just return success
-      return res.json({ 
-        success: true, 
-        message: 'You already have lifetime access!',
-        alreadyPurchased: true
-      });
-    }
-    
-    // Check balance
-    if (parseFloat(req.user.balance) < price) {
-      return res.status(400).json({ error: 'Insufficient balance. Please fund your wallet.' });
-    }
-    
-    const result = await debitWallet(userId, price, 'studyhub', 'AI Study Hub - Lifetime Access', { service: 'buikecore' }, 0);
-    
-    if (!result.success) {
-      return res.status(400).json({ error: result.error });
-    }
-    
-    console.log('📚 AI Study Hub purchased by user', userId, '- Lifetime access granted');
-    res.json({ 
-      success: true, 
-      message: 'AI Study Hub access granted! Enjoy lifetime access.',
-      reference: result.reference,
-      newBalance: result.newBalance
+    // "Already bought?" is checked with the wallet locked, so two taps can't both buy it.
+    const result = await debitWallet(userId, price, 'studyhub', 'AI Study Hub - Lifetime Access', { service: 'buikecore' }, 0, {
+      before: async (c) => ((await c.query("SELECT 1 FROM transactions WHERE user_id = $1 AND category = 'studyhub' AND status = 'completed' LIMIT 1", [userId])).rows.length ? 'already' : null),
     });
+    if (result.stop === 'already') return res.json({ success: true, message: 'You already have lifetime access!', alreadyPurchased: true });
+    if (!result.success) return res.status(400).json({ error: result.error === 'Insufficient balance' ? 'Insufficient balance. Please fund your wallet.' : result.error });
+    console.log('📚 AI Study Hub purchased by user', userId, '- Lifetime access granted');
+    res.json({ success: true, message: 'AI Study Hub access granted! Enjoy lifetime access.', reference: result.reference, newBalance: result.newBalance });
   } catch (error) {
     console.error('Study Hub purchase error:', error);
     res.status(500).json({ error: 'Purchase failed' });
@@ -6971,55 +6522,17 @@ app.get('/api/cbt/access', auth, async (req, res) => {
 // Purchase CBT access
 app.post('/api/cbt/purchase', auth, transactionLimiter, async (req, res) => {
   try {
-    // Check if already purchased
-    const existing = await pool.query(
-      'SELECT * FROM cbt_access WHERE user_id = $1',
-      [req.user.id]
-    );
-    
-    if (existing.rows.length > 0) {
-      return res.json({
-        success: true,
-        message: 'You already have CBT access!'
-      });
-    }
-    
-    // Check balance
-    if (parseFloat(req.user.balance) < CBT_CONFIG.PRICE) {
-      return res.status(400).json({
-        error: `Insufficient balance. Need ₦${CBT_CONFIG.PRICE.toLocaleString()}`
-      });
-    }
-    
-    // Debit wallet
-    const debit = await debitWallet(
-      req.user.id,
-      CBT_CONFIG.PRICE,
-      'cbt',
-      'JAMB CBT Practice - Lifetime Access',
-      { type: 'cbt_access' },
-      0
-    );
-    
-    if (!debit.success) {
-      return res.status(400).json({ error: debit.error });
-    }
-    
-    // Grant access
-    await pool.query(
-      'INSERT INTO cbt_access (user_id, amount_paid, reference) VALUES ($1, $2, $3)',
-      [req.user.id, CBT_CONFIG.PRICE, debit.reference]
-    );
-    
-    console.log(`📚 CBT access purchased: User ${req.user.id}`);
-    
-    res.json({
-      success: true,
-      message: 'CBT access purchased successfully!',
-      newBalance: debit.newBalance
+    // The access check, the charge and granting access happen together with the wallet locked.
+    const debit = await debitWallet(req.user.id, CBT_CONFIG.PRICE, 'cbt', 'JAMB CBT Practice - Lifetime Access', { type: 'cbt_access' }, 0, {
+      before: async (c) => ((await c.query('SELECT 1 FROM cbt_access WHERE user_id = $1', [req.user.id])).rows.length ? 'already' : null),
+      after: (c, ref) => c.query('INSERT INTO cbt_access (user_id, amount_paid, reference) VALUES ($1, $2, $3)', [req.user.id, CBT_CONFIG.PRICE, ref]),
     });
-  } catch (e) {
-    console.error('CBT purchase error:', e);
+    if (debit.stop === 'already') return res.json({ success: true, message: 'You already have CBT access!' });
+    if (!debit.success) return res.status(400).json({ error: debit.error === 'Insufficient balance' ? `Insufficient balance. Need ₦${CBT_CONFIG.PRICE.toLocaleString()}` : debit.error });
+    console.log(`📚 CBT access purchased: User ${req.user.id}`);
+    res.json({ success: true, message: 'CBT access purchased successfully!', newBalance: debit.newBalance });
+  } catch (error) {
+    console.error('CBT purchase error:', error);
     res.status(500).json({ error: 'Purchase failed' });
   }
 });

@@ -10,6 +10,9 @@
 
 import { SYS, withTx, lockWallet, _postWithin as post, legacyRow, LedgerError, toNaira } from './ledger.js';
 
+// Each provider registers how to ask it about an order, so admin checks go to the right place.
+export const statusCheckers = {};
+
 const genRefDefault = () => `BIL${Date.now()}${Math.random().toString(36).slice(2, 8).toUpperCase()}`;
 
 export async function startOrder(pool, { userId, kind, category, chargeKobo, profitKobo = 0, description, request = {}, idempotencyKey, provider, reference }) {
@@ -44,9 +47,10 @@ export async function markDelivered(pool, orderId, response = {}) {
   return withTx(pool, async (c) => {
     const o = (await c.query('SELECT * FROM bill_orders WHERE id = $1 FOR UPDATE', [orderId])).rows[0];
     if (!o || !['pending', 'needs_review'].includes(o.status)) return o;
-    await c.query(`UPDATE bill_orders SET status = 'successful', response = $2, error = NULL, updated_at = now() WHERE id = $1`, [orderId, JSON.stringify(response)]);
-    await c.query(`UPDATE transactions SET status = 'completed', metadata = metadata || $2 WHERE reference = $1`, [o.reference, JSON.stringify({ delivery: pick(response) })]);
-    return { ...o, status: 'successful', response };
+    const merged = { ...(o.response || {}), ...response }; // keep details a status check saved earlier (e.g. exam PINs)
+    await c.query(`UPDATE bill_orders SET status = 'successful', response = $2, error = NULL, updated_at = now() WHERE id = $1`, [orderId, JSON.stringify(merged)]);
+    await c.query(`UPDATE transactions SET status = 'completed', metadata = metadata || $2 WHERE reference = $1`, [o.reference, JSON.stringify({ delivery: pick(merged) })]);
+    return { ...o, status: 'successful', response: merged };
   });
 }
 
@@ -74,7 +78,7 @@ export async function refundOrder(pool, orderId, reason) {
 // What's worth keeping from a provider reply (tokens, PINs), without bulky fields.
 function pick(r = {}) {
   const out = {};
-  for (const k of ['reference', 'token', 'units', 'cards', 'tokens', 'purchased_code', 'amount', 'recipient', 'package', 'commission']) if (r[k] !== undefined) out[k] = r[k];
+  for (const k of ['reference', 'token', 'units', 'cards', 'tokens', 'purchased_code', 'amount', 'recipient', 'package', 'commission', 'pins', 'pin', 'serial']) if (r[k] !== undefined) out[k] = r[k];
   return out;
 }
 
@@ -99,9 +103,10 @@ export async function runOrder(pool, order, { call, checkStatus }) {
 // - successful at the provider -> delivered
 // - failed, or still unknown to the provider after 15 minutes -> refunded
 // - still pending after 24 hours -> needs_review (a person decides; no automatic refund)
-export async function resolvePending(pool, { checkStatus, limit = 25 }) {
+export async function resolvePending(pool, { checkStatus, provider = null, notFoundRefund = true, limit = 25 }) {
   const r = await pool.query(
-    `SELECT * FROM bill_orders WHERE status = 'pending' AND created_at < now() - interval '45 seconds' ORDER BY updated_at ASC LIMIT $1`, [limit]);
+    `SELECT * FROM bill_orders WHERE status = 'pending' AND created_at < now() - interval '45 seconds' AND ($2::text IS NULL OR provider = $2)
+      ORDER BY updated_at ASC LIMIT $1`, [limit, provider]);
   const done = [];
   for (const o of r.rows) {
     const s = await checkStatus(o.reference);
@@ -109,7 +114,7 @@ export async function resolvePending(pool, { checkStatus, limit = 25 }) {
     await pool.query('UPDATE bill_orders SET checks = checks + 1, updated_at = now() WHERE id = $1', [o.id]);
     if (s === 'successful') { await markDelivered(pool, o.id, { checked: true }); done.push([o.reference, 'successful']); }
     else if (s === 'failed') { await refundOrder(pool, o.id, 'Provider reported failure'); done.push([o.reference, 'refunded']); }
-    else if (s === 'not_found' && ageMin > 15) { await refundOrder(pool, o.id, 'Provider never received the order'); done.push([o.reference, 'refunded']); }
+    else if (notFoundRefund && s === 'not_found' && ageMin > 15) { await refundOrder(pool, o.id, 'Provider never received the order'); done.push([o.reference, 'refunded']); }
     else if (ageMin > 1440) { await pool.query(`UPDATE bill_orders SET status = 'needs_review', updated_at = now() WHERE id = $1`, [o.id]); done.push([o.reference, 'needs_review']); }
   }
   return done;
