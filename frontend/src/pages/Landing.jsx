@@ -62,6 +62,10 @@ export default function Landing() {
   return (
     <div className="ld">
       <style>{css}</style>
+      <div role="status" style={{ background: '#111', color: '#fff', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 10, padding: '10px 18px', fontSize: 14, fontWeight: 600, lineHeight: 1.35, textAlign: 'center' }}>
+        <span aria-hidden="true" style={{ width: 8, height: 8, borderRadius: 4, background: '#FFB020', flex: 'none' }} />
+        <span>We’re still under construction. Some services aren’t ready yet.</span>
+      </div>
       <div className="ld-wrap">
         <nav className="ld-nav" aria-label="Site">
           <span style={{ display: 'flex', alignItems: 'center', gap: 10, fontSize: 28, fontWeight: 800, letterSpacing: '-0.04em' }}><Logo size={38} />onetap</span>
