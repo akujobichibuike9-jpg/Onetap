@@ -37,7 +37,7 @@ export default function Support() {
 
   const c = look.c[1];
   return (
-    <Screen salt={241} shapes={3}>
+    <Screen className="chat-col" salt={241} shapes={3}>
       <TopBar title="Support" />
       <div style={{ marginTop: 18, borderRadius: 26, padding: '18px 18px', background: c, color: ink(c) }}>
         <div style={{ fontSize: 20, fontWeight: 800 }}>Talk to a person</div>
@@ -51,7 +51,7 @@ export default function Support() {
         {msgs?.map((m) => {
           const me = m.sender === 'user';
           return (
-            <div key={m.id} style={{ alignSelf: me ? 'flex-end' : 'flex-start', maxWidth: '82%' }}>
+            <div key={m.id} className="bubble" style={{ alignSelf: me ? 'flex-end' : 'flex-start', maxWidth: '82%' }}>
               {!me && <div style={{ fontSize: 12, fontWeight: 800, marginBottom: 4, marginLeft: 6 }}>OneTap support</div>}
               <div className={me ? '' : 'g'} style={{ padding: '12px 16px', borderRadius: me ? '22px 22px 6px 22px' : '22px 22px 22px 6px', background: me ? '#111' : undefined, color: me ? '#fff' : '#111', fontSize: 15, fontWeight: 600, lineHeight: 1.4, whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}>{m.message}</div>
               <div style={{ fontSize: 11, fontWeight: 700, opacity: 0.6, marginTop: 4, textAlign: me ? 'right' : 'left', padding: '0 6px' }}>{when(m.created_at)}</div>

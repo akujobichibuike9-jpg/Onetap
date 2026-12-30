@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { ArrowLeft, Check, Clock, BookOpen, Brain, MessageCircle, Send, ChevronLeft, ChevronRight, AlertCircle, Loader2, CheckCircle, History, Trash2 } from 'lucide-react';
 import api from '../lib/api';
 import { useUser } from '../lib/user';
-import { Shapes, naira as formatNaira } from '../components/ui';
+import { Shapes, naira as formatNaira, AppFrame } from '../components/ui';
 
 // JAMB CBT Configuration
 const CBT_PRICE = 2000; // ₦2,000 for CBT access
@@ -413,7 +413,7 @@ function CBTInner() {
         <button onClick={() => navigate('/home')} style={{ background: 'none', border: 'none', cursor: 'pointer' }}><ArrowLeft size={24} color={theme.text} /></button>
         <h1 style={{ fontSize: 18, fontWeight: 600, color: theme.text, margin: 0 }}>JAMB CBT Practice</h1>
       </div>
-      <div style={{ padding: 20, maxWidth: 400, margin: '0 auto' }}>
+      <div style={{ padding: 20, maxWidth: 'var(--cbt-narrow, 400px)', margin: '0 auto' }}>
         <div style={{ background: theme.card, borderRadius: 16, padding: 24, boxShadow: '0 2px 8px rgba(0,0,0,0.05)' }}>
           <div style={{ textAlign: 'center', marginBottom: 24 }}>
             <div style={{ width: 60, height: 60, background: theme.primaryLight, borderRadius: '50%', display: 'flex', alignItems: 'center', justifyContent: 'center', margin: '0 auto 16px' }}>
@@ -457,7 +457,7 @@ function CBTInner() {
         <button onClick={() => navigate('/home')} style={{ background: 'none', border: 'none', cursor: 'pointer' }}><ArrowLeft size={24} color={theme.text} /></button>
         <div><h1 style={{ fontSize: 18, fontWeight: 600, color: theme.text, margin: 0 }}>JAMB CBT Practice</h1><p style={{ color: theme.textMuted, fontSize: 12, margin: 0 }}>English + 3 subjects (4 total)</p></div>
       </div>
-      <div style={{ padding: 16, maxWidth: 500, margin: '0 auto' }}>
+      <div style={{ padding: 16, maxWidth: 'var(--cbt-mid, 500px)', margin: '0 auto' }}>
         {/* Info Banner */}
         <div style={{ background: theme.primaryLight, borderRadius: 12, padding: 16, marginBottom: 16, display: 'flex', alignItems: 'flex-start', gap: 12 }}>
           <AlertCircle size={20} color={theme.primary} style={{ flexShrink: 0, marginTop: 2 }} />
@@ -486,7 +486,7 @@ function CBTInner() {
 
         {/* Other Subjects */}
         <p style={{ fontSize: 12, fontWeight: 600, color: theme.textMuted, marginBottom: 8 }}>SELECT 3 MORE SUBJECTS</p>
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: 10, marginBottom: 20 }}>
+        <div style={{ display: 'grid', gridTemplateColumns: 'var(--cbt-cols, repeat(2, 1fr))', gap: 10, marginBottom: 20 }}>
           {SUBJECTS.filter(s => s.id !== 'use-of-english').map(s => {
             const sel = selectedSubjects.includes(s.id);
             const dis = !sel && selectedSubjects.length >= 4;
@@ -537,7 +537,7 @@ function CBTInner() {
     const total = getTotalQuestions();
     
     return (
-      <div style={{ minHeight: '100vh', background: theme.bg, display: 'flex', flexDirection: 'column' }}>
+      <div className="cbt-exam" style={{ minHeight: '100vh', background: theme.bg, display: 'flex', flexDirection: 'column' }}>
         {/* Header */}
         <div style={{ background: theme.card, padding: '12px 16px', borderBottom: `1px solid ${theme.border}` }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
@@ -614,7 +614,7 @@ function CBTInner() {
         </div>
 
         {/* Question Content */}
-        <div style={{ flex: 1, padding: 20, maxWidth: 600, margin: '0 auto', width: '100%', boxSizing: 'border-box', overflowY: 'auto' }}>
+        <div style={{ flex: 1, padding: 20, maxWidth: 'var(--cbt-read, 600px)', margin: '0 auto', width: '100%', boxSizing: 'border-box', overflowY: 'auto' }}>
           <p style={{ color: theme.textMuted, fontSize: 13, marginBottom: 8 }}>Question {currentQuestionIndex + 1} of {qs.length}</p>
           <div style={{ background: theme.card, borderRadius: 16, padding: 20, marginBottom: 20, boxShadow: '0 2px 8px rgba(0,0,0,0.05)' }}>
             <p style={{ fontSize: 16, lineHeight: 1.6, margin: 0, color: theme.text }}>{q?.question}</p>
@@ -636,7 +636,7 @@ function CBTInner() {
 
         {/* Navigation Footer */}
         <div style={{ background: theme.card, borderTop: `1px solid ${theme.border}`, padding: 16 }}>
-          <div style={{ display: 'flex', gap: 12, maxWidth: 600, margin: '0 auto' }}>
+          <div style={{ display: 'flex', gap: 12, maxWidth: 'var(--cbt-read, 600px)', margin: '0 auto' }}>
             <button onClick={prevQuestion} disabled={currentSubjectIndex === 0 && currentQuestionIndex === 0} style={{ flex: 1, background: theme.bg, border: `1px solid ${theme.border}`, borderRadius: 12, padding: 14, color: theme.text, fontWeight: 600, cursor: 'pointer', opacity: currentSubjectIndex === 0 && currentQuestionIndex === 0 ? 0.5 : 1, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8 }}>
               <ChevronLeft size={18} /> Previous
             </button>
@@ -692,7 +692,7 @@ function CBTInner() {
           <button onClick={resetExam} style={{ background: 'none', border: 'none', cursor: 'pointer' }}><ArrowLeft size={24} color={theme.text} /></button>
           <h1 style={{ fontSize: 18, fontWeight: 600, margin: 0, color: theme.text }}>Exam Results</h1>
         </div>
-        <div style={{ padding: 20, maxWidth: 500, margin: '0 auto' }}>
+        <div style={{ padding: 20, maxWidth: 'var(--cbt-mid, 500px)', margin: '0 auto' }}>
           {/* Main Score Card */}
           <div style={{ background: theme.card, borderRadius: 16, padding: 24, marginBottom: 20, boxShadow: '0 2px 8px rgba(0,0,0,0.05)' }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 20, marginBottom: 24 }}>
@@ -779,7 +779,7 @@ function CBTInner() {
         <button onClick={() => setScreen('results')} style={{ background: 'none', border: 'none', cursor: 'pointer' }}><ArrowLeft size={24} color={theme.text} /></button>
         <h1 style={{ fontSize: 18, fontWeight: 600, margin: 0, color: theme.text }}>AI Analysis</h1>
       </div>
-      <div style={{ padding: 20, maxWidth: 500, margin: '0 auto' }}>
+      <div style={{ padding: 20, maxWidth: 'var(--cbt-mid, 500px)', margin: '0 auto' }}>
         {analysing ? (
           <div style={{ background: theme.card, borderRadius: 16, padding: 40, textAlign: 'center' }}>
             {/* Fun animated brain icon */}
@@ -855,7 +855,7 @@ function CBTInner() {
         {/* Memory Summary */}
         {memory.examHistory.length > 0 && (
           <div style={{ background: theme.primaryLight, padding: 12, borderBottom: `1px solid ${theme.border}` }}>
-            <div style={{ maxWidth: 500, margin: '0 auto', display: 'flex', alignItems: 'center', gap: 8 }}>
+            <div style={{ maxWidth: 'var(--cbt-mid, 500px)', margin: '0 auto', display: 'flex', alignItems: 'center', gap: 8 }}>
               <History size={14} color={theme.primary} />
               <p style={{ fontSize: 12, color: theme.primary, margin: 0 }}>
                 {memory.strengths.length > 0 && `Strong in: ${memory.strengths.slice(0, 2).join(', ')}. `}
@@ -865,7 +865,7 @@ function CBTInner() {
           </div>
         )}
         
-        <div style={{ flex: 1, padding: 20, overflowY: 'auto', maxWidth: 500, margin: '0 auto', width: '100%' }}>
+        <div style={{ flex: 1, padding: 20, overflowY: 'auto', maxWidth: 'var(--cbt-mid, 500px)', margin: '0 auto', width: '100%' }}>
           {chatMessages.length === 0 && (
             <div style={{ textAlign: 'center', padding: 40 }}>
               <Brain size={48} color={theme.primary} style={{ marginBottom: 16, opacity: 0.5 }} />
@@ -908,7 +908,7 @@ function CBTInner() {
         </div>
         
         <div style={{ background: theme.card, borderTop: `1px solid ${theme.border}`, padding: 16 }}>
-          <div style={{ display: 'flex', gap: 12, maxWidth: 500, margin: '0 auto' }}>
+          <div style={{ display: 'flex', gap: 12, maxWidth: 'var(--cbt-mid, 500px)', margin: '0 auto' }}>
             <input 
               type="text" 
               value={chatInput} 
@@ -931,5 +931,5 @@ function CBTInner() {
 
 
 export default function CBT() {
-  return (<><Shapes count={3} salt={231} /><div style={{ position: 'relative' }}><CBTInner /></div></>);
+  return (<AppFrame><Shapes count={3} salt={231} /><div style={{ position: 'relative' }}><CBTInner /></div></AppFrame>);
 }

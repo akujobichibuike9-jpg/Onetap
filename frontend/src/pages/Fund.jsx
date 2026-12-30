@@ -47,14 +47,14 @@ export default function Fund() {
   };
 
   return (
-    <Screen salt={61}>
+    <Screen task salt={61}>
       <TopBar title="Add money" />
       <p className="num" style={{ marginTop: 14, fontSize: 15, fontWeight: 600 }}>Wallet balance <b>{naira(user?.balance)}</b></p>
 
       {loading && <div className="g" style={{ marginTop: 14, height: 230, borderRadius: 30, opacity: .7 }} aria-busy="true" />}
 
       {acct && (
-        <>
+        <div className="fund-grid">
           <section className="rise" style={{ position: 'relative', overflow: 'hidden', marginTop: 14, borderRadius: 30, padding: 24, background: look.c[1], color: ink(look.c[1]) }}>
             <span aria-hidden="true" style={{ position: 'absolute', right: -50, top: -40, width: 180, height: 180, borderRadius: '50%', background: look.c[0] }} />
             <p style={{ position: 'relative', fontSize: 14, fontWeight: 700 }}>Transfer to your own account number</p>
@@ -82,7 +82,7 @@ export default function Fund() {
               ))}
             </section>
           )}
-        </>
+        </div>
       )}
 
       {needsId && !acct && (

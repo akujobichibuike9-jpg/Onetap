@@ -1,7 +1,7 @@
 // Send money to another OneTap user by phone or email.
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Screen, TopBar, Icon, Btn, naira } from '../components/ui';
+import { Screen, TopBar, Icon, Btn, naira, TaskLayout, Checkout } from '../components/ui';
 import { useUser } from '../lib/user';
 import { useLook, ink } from '../lib/look';
 import api, { errMsg } from '../lib/api';
@@ -34,8 +34,11 @@ export default function Send() {
   const initials = (to?.name || '?').split(' ').map((s) => s[0]).slice(0, 2).join('').toUpperCase();
 
   return (
-    <Screen salt={161}>
+    <Screen task salt={161}>
       <TopBar title="Send money" />
+      <TaskLayout aside={
+        <Checkout label={amt ? `Send ${naira(amt)}` : 'Send'} onClick={go} disabled={!to || !amt} rows={[['To', to?.name], ['Amount', amt ? naira(amt) : null, true], ['Note', note.trim() || null]]} note={`Free and instant between OneTap users. Wallet balance ${naira(user?.balance)}`} />
+      }>
       <h1 className="h1" style={{ marginTop: 16 }}>Send to anyone on OneTap</h1>
       <p className="sub" style={{ marginTop: 6 }}>Free and instant.</p>
       <form onSubmit={find} style={{ marginTop: 16 }}>
@@ -55,14 +58,8 @@ export default function Send() {
         </>
       )}
       <p role="alert" className="msg err" style={{ marginTop: 12 }}>{error}</p>
-      <p className="num" style={{ fontSize: 13, fontWeight: 600 }}>Wallet balance {naira(user?.balance)}</p>
-      {to && (
-        <div className="dock" style={{ position: 'fixed', left: 0, right: 0, bottom: 'calc(24px + env(safe-area-inset-bottom))', zIndex: 10 }}>
-          <div style={{ maxWidth: 'var(--col)', margin: '0 auto', padding: '0 20px' }}>
-            <button type="button" className="btn block" disabled={!amt} onClick={go} style={{ height: 60, borderRadius: 30 }}><span className="num">{amt ? `Send ${naira(amt)}` : 'Send'}</span></button>
-          </div>
-        </div>
-      )}
+      <p className="num hide-desk" style={{ fontSize: 13, fontWeight: 600 }}>Wallet balance {naira(user?.balance)}</p>
+      </TaskLayout>
     </Screen>
   );
 }

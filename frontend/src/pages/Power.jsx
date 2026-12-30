@@ -1,7 +1,7 @@
 // Electricity: pick DisCo, verify meter, pay. Payment runs on the Paying screen.
 import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Screen, TopBar, Icon, Btn, naira } from '../components/ui';
+import { Screen, TopBar, Icon, Btn, naira, TaskLayout, Checkout } from '../components/ui';
 import { useUser } from '../lib/user';
 import api, { errMsg } from '../lib/api';
 
@@ -43,8 +43,11 @@ export default function Power() {
   };
 
   return (
-    <Screen salt={101}>
+    <Screen task salt={101}>
       <TopBar title="Electricity" />
+      <TaskLayout aside={
+        <Checkout label={pay ? `Pay ${naira(pay)}` : 'Pay'} onClick={go} disabled={!verified || !amount} rows={[['Company', disco?.name], ['Meter', meter || null], ['Name', verified?.customerName], ['Type', verified ? type : null], ['Electricity', Number(amount) ? naira(Number(amount)) : null], ['You pay', pay ? naira(pay) : null, true]]} note={`Wallet balance ${naira(user?.balance)}`} />
+      }>
       <label style={{ display: 'block', marginTop: 18 }}>
         <span className="lbl">Electricity company</span>
         <span className="fld g" style={{ paddingRight: 14 }}>
@@ -83,11 +86,7 @@ export default function Power() {
         {markup > 0 && Number(amount) > 0 && <p className="num" style={{ marginTop: 10, fontSize: 13, fontWeight: 600 }}>You pay {naira(pay)} including fees</p>}
       </section>
       <p role="alert" className="msg err" style={{ marginTop: 12 }}>{error}</p>
-      <div className="dock" style={{ position: 'fixed', left: 0, right: 0, bottom: 'calc(24px + env(safe-area-inset-bottom))', zIndex: 10 }}>
-        <div style={{ maxWidth: 'var(--col)', margin: '0 auto', padding: '0 20px' }}>
-          <button type="button" className="btn block" disabled={!verified || !amount} onClick={go} style={{ height: 60, borderRadius: 30 }}><span className="num">{pay ? `Pay ${naira(pay)}` : 'Pay'}</span></button>
-        </div>
-      </div>
+      </TaskLayout>
     </Screen>
   );
 }

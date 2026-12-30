@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Screen, TopBar, naira } from '../components/ui';
+import { Screen, TopBar, naira, TaskLayout, Checkout } from '../components/ui';
 import { useUser } from '../lib/user';
 import { useLook, ink } from '../lib/look';
 import api from '../lib/api';
@@ -31,8 +31,11 @@ export default function Exam() {
   };
 
   return (
-    <Screen salt={131}>
+    <Screen task salt={131}>
       <TopBar title="Exam PINs" />
+      <TaskLayout aside={
+        <Checkout label={pin ? `Buy ${qty} · ${naira(total)}` : 'Buy'} onClick={go} disabled={!pin} rows={[['Exam', prov?.name], ['PIN', pin?.name], ['Quantity', pin ? String(qty) : null], ['PIN sent to', phone || null], ['You pay', pin ? naira(total) : null, true]]} />
+      }>
       <h1 className="h1" style={{ marginTop: 16 }}>Exam PINs</h1>
       <p className="sub" style={{ marginTop: 6 }}>Result checkers and registration PINs.</p>
       <div role="radiogroup" aria-label="Exam" style={{ marginTop: 18, display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 10 }}>
@@ -67,11 +70,7 @@ export default function Exam() {
       </label>
       <p className="sub" style={{ marginTop: 12, fontSize: 13 }}>PINs show on the next screen and in your history.</p>
       <p role="alert" className="msg err" style={{ marginTop: 8 }}>{error}</p>
-      <div className="dock" style={{ position: 'fixed', left: 0, right: 0, bottom: 'calc(24px + env(safe-area-inset-bottom))', zIndex: 10 }}>
-        <div style={{ maxWidth: 'var(--col)', margin: '0 auto', padding: '0 20px' }}>
-          <button type="button" className="btn block" disabled={!pin} onClick={go} style={{ height: 60, borderRadius: 30 }}><span className="num">{pin ? `Buy ${qty} · ${naira(total)}` : 'Buy'}</span></button>
-        </div>
-      </div>
+      </TaskLayout>
     </Screen>
   );
 }

@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Screen, TopBar, Icon, Btn, naira } from '../components/ui';
+import { Screen, TopBar, Icon, Btn, naira, TaskLayout, Checkout } from '../components/ui';
 import { useUser } from '../lib/user';
 import { useLook, ink } from '../lib/look';
 import api, { errMsg } from '../lib/api';
@@ -42,8 +42,11 @@ export default function Betting() {
 
   const shown = all ? PLATFORMS : PLATFORMS.slice(0, 6);
   return (
-    <Screen salt={121}>
+    <Screen task salt={121}>
       <TopBar title="Betting" />
+      <TaskLayout aside={
+        <Checkout label={amt ? `Fund ${p[1]} · ${naira(total)}` : 'Fund'} onClick={go} disabled={!acct || !amt} rows={[['Platform', p[1]], ['Account', acct ? (acct.customer || uid) : (uid || null)], ['Amount', amt ? naira(amt) : null], ['Fee', amt && total > amt ? naira(total - amt) : null], ['You pay', amt ? naira(total) : null, true]]} />
+      }>
       <h1 className="h1" style={{ marginTop: 16 }}>Fund your bet wallet</h1>
       <p className="sub" style={{ marginTop: 6 }}>Lands in seconds.</p>
       <span className="lbl" style={{ marginTop: 18 }}>Platform</span>
@@ -65,11 +68,7 @@ export default function Betting() {
         {markup > 0 && amt > 0 && <p className="num" style={{ marginTop: 10, fontSize: 13, fontWeight: 600 }}>Fee {naira(total - amt)} · You pay {naira(total)}</p>}
       </section>
       <p role="alert" className="msg err" style={{ marginTop: 12 }}>{error}</p>
-      <div className="dock" style={{ position: 'fixed', left: 0, right: 0, bottom: 'calc(24px + env(safe-area-inset-bottom))', zIndex: 10 }}>
-        <div style={{ maxWidth: 'var(--col)', margin: '0 auto', padding: '0 20px' }}>
-          <button type="button" className="btn block" disabled={!acct || !amt} onClick={go} style={{ height: 60, borderRadius: 30 }}><span className="num">{amt ? `Fund ${p[1]} · ${naira(total)}` : 'Fund'}</span></button>
-        </div>
-      </div>
+      </TaskLayout>
     </Screen>
   );
 }

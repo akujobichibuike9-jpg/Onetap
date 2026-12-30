@@ -61,11 +61,11 @@ export default function Chat() {
   };
 
   return (
-    <Screen salt={181} shapes={3}>
+    <Screen className="chat-col" salt={181} shapes={3}>
       <TopBar title="PAY ENGINE" right={<span className="chip g num" style={{ height: 36 }}>{naira(user?.balance)}</span>} />
       <div style={{ display: 'flex', flexDirection: 'column', gap: 10, marginTop: 18, paddingBottom: 90 }}>
         {msgs.map((m, i) => (
-          <div key={i} className="rise" style={{ alignSelf: m.role === 'user' ? 'flex-end' : 'flex-start', maxWidth: '86%' }}>
+          <div key={i} className="rise bubble" style={{ alignSelf: m.role === 'user' ? 'flex-end' : 'flex-start', maxWidth: '86%' }}>
             <div className={m.role === 'user' ? '' : 'g'} style={{ padding: '12px 16px', borderRadius: m.role === 'user' ? '22px 22px 6px 22px' : '22px 22px 22px 6px', background: m.role === 'user' ? '#111' : undefined, color: m.role === 'user' ? '#fff' : m.bad ? 'var(--bad)' : '#111', fontSize: 15, fontWeight: 600, lineHeight: 1.4, whiteSpace: 'pre-wrap' }}>{m.text}</div>
             {m.action && (
               <div style={{ marginTop: 8, borderRadius: 22, padding: 14, background: look.c[0], color: ink(look.c[0]) }}>

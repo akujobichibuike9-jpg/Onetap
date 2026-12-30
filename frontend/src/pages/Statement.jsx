@@ -58,8 +58,10 @@ export default function Statement() {
   };
 
   return (
-    <Screen salt={77}>
+    <Screen task salt={77}>
       <TopBar title="Statement" />
+      <div className="st-wrap">
+      <div className="st-left">
       <h1 className="h1" style={{ marginTop: 10 }}>Statement of account</h1>
       <p className="sub" style={{ marginTop: 6 }}>Every payment in and out of your OneTap wallet, stamped and ready to print or save as PDF.</p>
 
@@ -89,9 +91,6 @@ export default function Statement() {
             <p style={{ marginTop: 12, fontSize: 13, fontWeight: 600 }}>{st.count} transaction{st.count === 1 ? '' : 's'} · Statement {st.code}</p>
           </div>
 
-          <p className="lbl" style={{ marginTop: 18 }}>Preview</p>
-          <Preview><StatementDoc st={st} /></Preview>
-
           <div style={{ display: 'grid', gap: 10, marginTop: 14 }}>
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
               <Btn className="block" loading={saving === 'pdf'} onClick={() => download('pdf')}>Download PDF</Btn>
@@ -105,6 +104,21 @@ export default function Statement() {
           <p style={{ marginTop: 10, fontSize: 13, fontWeight: 600, lineHeight: 1.45 }}>Anyone you send it to can check it’s genuine by scanning its QR code.</p>
         </section>
       )}
+      </div>
+      <div className="st-right">
+        {st ? (
+          <><p className="lbl" style={{ marginTop: 18 }}>Preview</p><Preview><StatementDoc st={st} /></Preview></>
+        ) : (
+          <div className="st-empty g" aria-hidden="true">
+            <div style={{ width: '58%', height: 14, borderRadius: 7, background: 'rgba(17,17,17,.14)' }} />
+            <div style={{ width: '36%', height: 10, borderRadius: 5, background: 'rgba(17,17,17,.1)', marginTop: 10 }} />
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 8, marginTop: 26 }}>{[0, 1, 2, 3].map((i) => <div key={i} style={{ height: 46, borderRadius: 10, background: i === 3 ? 'rgba(17,17,17,.75)' : 'rgba(17,17,17,.08)' }} />)}</div>
+            {Array.from({ length: 9 }, (_, i) => <div key={i} style={{ height: 12, borderRadius: 6, marginTop: 14, background: 'rgba(17,17,17,.07)', width: `${92 - (i % 3) * 12}%` }} />)}
+            <p style={{ marginTop: 28, fontSize: 15, fontWeight: 700, textAlign: 'center', color: 'var(--ink)' }}>Your statement preview appears here.</p>
+          </div>
+        )}
+      </div>
+      </div>
 
       {printing && st && createPortal(
         <div className="st-print">
@@ -137,7 +151,7 @@ function Preview({ children }) {
     return () => ro.disconnect();
   }, []);
   return (
-    <div ref={box} style={{ position: 'relative', height: Math.min(h, 640), overflow: 'auto', borderRadius: 18, boxShadow: '0 1px 0 rgba(17,17,17,.06), 0 12px 32px rgba(17,17,17,.12)', background: '#fff' }}>
+    <div ref={box} style={{ position: 'relative', height: h, maxHeight: 'max(480px, calc(100dvh - 140px))', overflow: 'auto', borderRadius: 18, boxShadow: '0 1px 0 rgba(17,17,17,.06), 0 12px 32px rgba(17,17,17,.12)', background: '#fff' }}>
       <div ref={inner} style={{ width: 794, transform: `scale(${scale})`, transformOrigin: 'top left', padding: '40px 44px' }}>{children}</div>
     </div>
   );

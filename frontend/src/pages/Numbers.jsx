@@ -15,7 +15,7 @@ function Picker({ items, onPick, placeholder, loading }) {
   return (
     <>
       <label style={{ display: 'block', marginTop: 16 }}><span className="fld g"><Icon name="search" size={20} /><input placeholder={placeholder} value={q} onChange={(e) => setQ(e.target.value)} aria-label={placeholder} /></span></label>
-      <section className="g" style={{ marginTop: 12, borderRadius: 24, padding: '0 16px' }}>
+      <section className="g pick-list" style={{ marginTop: 12, borderRadius: 24, padding: '0 16px' }}>
         {loading && <p style={{ padding: '18px 0', fontWeight: 700 }}>Loading…</p>}
         {!loading && !shown.length && <p style={{ padding: '18px 0', fontWeight: 700 }}>Nothing matches “{q}”.</p>}
         {shown.map((x) => <button key={id(x)} type="button" className="row" onClick={() => onPick(x)} style={{ width: '100%', border: 0, borderBottom: '1px solid var(--line)', background: 'none', textAlign: 'left', fontSize: 15, fontWeight: 700, justifyContent: 'space-between' }}>{x.name}<Icon name="chev" size={16} stroke={2.4} /></button>)}
@@ -102,10 +102,10 @@ export default function Numbers({ pro = false }) {
   const back = pro ? { service: () => setStep('country'), confirm: () => setStep('service') }[step] : { country: () => setStep('service'), confirm: () => setStep('country') }[step];
 
   return (
-    <Screen salt={151}>
+    <Screen task salt={151}>
       <TopBar title={pro ? 'Numbers Pro' : 'Virtual numbers'} onBack={back} />
       {step === 'active' && order && (
-        <section className="g rise" style={{ marginTop: 18, borderRadius: 28, padding: '18px 20px' }}>
+        <section className="g rise num-card" style={{ marginTop: 18, borderRadius: 28, padding: '18px 20px' }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 13, fontWeight: 700 }}><span>{order.service_name} · {order.country_name}</span>{left > 0 && <span className="num">{mmss(left)} left</span>}</div>
           <p className="num" style={{ marginTop: 6, fontSize: 28, fontWeight: 800, letterSpacing: '-0.02em' }}>+{String(order.phone_number).replace(/^\+/, '')}</p>
           <div aria-live="polite" style={{ marginTop: 14, minHeight: 76, borderRadius: 20, background: 'rgba(255,255,255,.6)', display: 'flex', alignItems: 'center', padding: '0 10px 0 18px', gap: 12 }}>
@@ -134,7 +134,7 @@ export default function Numbers({ pro = false }) {
         ? (<><h1 className="h1" style={{ marginTop: 16 }}>Numbers Pro</h1><p className="sub" style={{ marginTop: 6 }}>A second supplier for when the usual one runs out. Pick the country first.</p><p role="alert" className="msg err" style={{ marginTop: 8 }}>{error}</p><Picker items={countries} loading={!countries} onPick={pickCountry} placeholder="Search countries" /></>)
         : (<><h1 className="h1" style={{ marginTop: 16 }}>{svc?.name}</h1><p className="sub" style={{ marginTop: 6 }}>Which country should the number be from?</p><p role="alert" className="msg err" style={{ marginTop: 8 }}>{error}</p><Picker items={countries} loading={!countries || busy} onPick={pickCountry} placeholder="Search countries" /></>))}
       {step === 'confirm' && price && (
-        <section className="g rise" style={{ marginTop: 18, borderRadius: 28, padding: 22 }}>
+        <section className="g rise num-card" style={{ marginTop: 18, borderRadius: 28, padding: 22 }}>
           <p style={{ fontSize: 14, fontWeight: 700 }}>{svc.name} · {cty.name}</p>
           <p className="num" style={{ marginTop: 6, fontSize: 48, fontWeight: 800, letterSpacing: '-0.05em' }}>{naira(price.price_ngn)}</p>
           {price.success_rate != null && <p style={{ fontSize: 14, fontWeight: 600 }}>{Math.round(price.success_rate)}% of codes arrive</p>}

@@ -32,17 +32,17 @@ export default function HomeStyle() {
   const nav = useNavigate();
   const [style, setStyle] = usePref('home_style', 'hello');
   return (
-    <Screen salt={91}>
+    <Screen task salt={91}>
       <TopBar />
       <h1 className="h1" style={{ marginTop: 16 }}>Home style</h1>
       <p className="sub" style={{ marginTop: 6 }}>Pick how your home looks. Change it anytime.</p>
-      <div role="radiogroup" aria-label="Home style" style={{ marginTop: 20, display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 12 }}>
+      <div role="radiogroup" aria-label="Home style" className="hs-grid" style={{ marginTop: 20 }}>
         {OPTS.map(([id, name, desc]) => {
           const on = style === id;
           return (
             <button key={id} type="button" role="radio" aria-checked={on} className="g tap" onClick={() => { setStyle(id); rollLook(); }}
               style={{ position: 'relative', borderRadius: 24, padding: '8px 8px 12px', textAlign: 'left', border: on ? '2px solid #111' : '2px solid rgba(255,255,255,.7)' }}>
-              <span aria-hidden="true" style={{ position: 'relative', display: 'block', height: 118, borderRadius: 18, background: 'rgba(255,255,255,.55)', overflow: 'hidden' }}><Preview id={id} c={look.c} /></span>
+              <span aria-hidden="true" className="hs-prev" style={{ position: 'relative', display: 'block', height: 118, borderRadius: 18, background: 'rgba(255,255,255,.55)', overflow: 'hidden' }}><Preview id={id} c={look.c} /></span>
               <span style={{ display: 'block', margin: '10px 6px 0', fontSize: 16, fontWeight: 800 }}>{name}</span>
               <span style={{ display: 'block', margin: '2px 6px 0', fontSize: 12, fontWeight: 600, lineHeight: 1.3 }}>{desc}</span>
               {on && <span style={{ position: 'absolute', top: 14, right: 14, width: 26, height: 26, borderRadius: 13, background: '#111', color: '#fff', display: 'flex', alignItems: 'center', justifyContent: 'center' }}><Icon name="check" size={14} stroke={3.2} /></span>}
@@ -50,7 +50,7 @@ export default function HomeStyle() {
           );
         })}
       </div>
-      <button type="button" className="btn block" style={{ marginTop: 22 }} onClick={() => nav('/home')}>{style === 'surprise' ? 'Done · surprise me' : `Use ${OPTS.find((o) => o[0] === style)[1]}`}</button>
+      <button type="button" className="btn block hs-done" style={{ marginTop: 22 }} onClick={() => nav('/home')}>{style === 'surprise' ? 'Done · surprise me' : `Use ${OPTS.find((o) => o[0] === style)[1]}`}</button>
     </Screen>
   );
 }

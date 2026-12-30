@@ -1,7 +1,7 @@
 // Buy airtime or data. Payment runs on the Paying screen.
 import { useEffect, useMemo, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
-import { Screen, TopBar, Icon, naira } from '../components/ui';
+import { Screen, TopBar, Icon, naira, TaskLayout, Checkout } from '../components/ui';
 import { useUser } from '../lib/user';
 import { useLook, ink } from '../lib/look';
 import { usePref } from '../lib/data';
@@ -61,7 +61,7 @@ export default function Buy() {
   };
 
   return (
-    <Screen salt={21}>
+    <Screen task salt={21}>
       <TopBar right={
         <div role="tablist" aria-label="Product" className="g" style={{ display: 'flex', borderRadius: 22, padding: 4, height: 44 }}>
           {['airtime', 'data'].map((t) => (
@@ -69,6 +69,13 @@ export default function Buy() {
           ))}
         </div>
       } />
+      <TaskLayout aside={
+        <Checkout
+          label={price ? `Pay ${naira(price)}` : 'Pay'} onClick={pay} disabled={!price} accent={look.c[0]}
+          rows={[['Network', net?.name], ['To', phone ? pretty(phone) : null], tab === 'data' ? ['Plan', plan ? `${plan.size} · ${plan.validity}` : null] : ['Airtime', Number(amount) ? naira(Number(amount)) : null], ['You pay', price ? naira(price) : null, true]]}
+          note={`Wallet balance ${naira(balance)}`}
+        />
+      }>
       <h1 className="h1" style={{ marginTop: 16 }}>{tab === 'airtime' ? 'Buy airtime' : 'Buy data'}</h1>
 
       <div role="radiogroup" aria-label="Network" style={{ display: 'flex', gap: 8, marginTop: 18 }}>
@@ -133,16 +140,9 @@ export default function Buy() {
       )}
 
       <p role="alert" className="msg err" style={{ marginTop: 12 }}>{error}</p>
-      <p style={{ fontSize: 13, fontWeight: 600 }}>Wallet balance <span className="num">{naira(balance)}</span></p>
+      <p className="hide-desk" style={{ fontSize: 13, fontWeight: 600 }}>Wallet balance <span className="num">{naira(balance)}</span></p>
 
-      <div className="dock" style={{ position: 'fixed', left: 0, right: 0, bottom: 'calc(24px + env(safe-area-inset-bottom))', zIndex: 10 }}>
-        <div style={{ maxWidth: 'var(--col)', margin: '0 auto', padding: '0 20px' }}>
-          <button type="button" className="btn block" onClick={pay} disabled={!price} style={{ height: 60, borderRadius: 30, justifyContent: 'space-between', padding: '0 8px 0 26px' }}>
-            <span className="num">{price ? `Pay ${naira(price)}` : 'Pay'}</span>
-            <span style={{ width: 44, height: 44, borderRadius: 22, background: look.c[0], color: ink(look.c[0]), display: 'flex', alignItems: 'center', justifyContent: 'center' }}><Icon name="send" size={20} stroke={2.4} /></span>
-          </button>
-        </div>
-      </div>
+      </TaskLayout>
     </Screen>
   );
 }

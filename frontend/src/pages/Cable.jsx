@@ -1,7 +1,7 @@
 // Cable TV: provider, smartcard check, plan. Payment runs on the Paying screen.
 import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Screen, TopBar, Icon, Btn, naira } from '../components/ui';
+import { Screen, TopBar, Icon, Btn, naira, TaskLayout, Checkout } from '../components/ui';
 import { useUser } from '../lib/user';
 import { useLook, ink } from '../lib/look';
 import api, { errMsg } from '../lib/api';
@@ -46,8 +46,11 @@ export default function Cable() {
   };
 
   return (
-    <Screen salt={111}>
+    <Screen task salt={111}>
       <TopBar title="Cable TV" />
+      <TaskLayout aside={
+        <Checkout label={plan ? `Pay ${naira(plan.price)}` : 'Pay'} onClick={go} disabled={!verified || !plan} rows={[['Provider', prov?.name], ['Smartcard', card || null], ['Name', verified?.customerName], ['Plan', plan?.name], ['You pay', plan ? naira(plan.price) : null, true]]} />
+      }>
       <div role="radiogroup" aria-label="Provider" style={{ display: 'flex', gap: 8, marginTop: 18 }}>
         {providers.map((p, i) => {
           const on = prov?.id === p.id; const col = look.c[i % 4];
@@ -77,11 +80,7 @@ export default function Cable() {
         })}
       </div>
       <p role="alert" className="msg err" style={{ marginTop: 12 }}>{error}</p>
-      <div className="dock" style={{ position: 'fixed', left: 0, right: 0, bottom: 'calc(24px + env(safe-area-inset-bottom))', zIndex: 10 }}>
-        <div style={{ maxWidth: 'var(--col)', margin: '0 auto', padding: '0 20px' }}>
-          <button type="button" className="btn block" disabled={!verified || !plan} onClick={go} style={{ height: 60, borderRadius: 30 }}><span className="num">{plan ? `Pay ${naira(plan.price)}` : 'Pay'}</span></button>
-        </div>
-      </div>
+      </TaskLayout>
     </Screen>
   );
 }

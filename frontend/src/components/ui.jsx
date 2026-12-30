@@ -57,7 +57,7 @@ export const DESKTOP = '(min-width: 1024px)';
 // Every signed-in screen. Phones and tablets get the floating bottom bar (nav screens only);
 // desktop gets a sidebar on every screen. `hub` = a top-level page that may use the full desktop width;
 // `bare` = public pages with no app navigation.
-export function Screen({ children, shapes = 5, salt = 0, nav = false, hub = false, bare = false, className = '' }) {
+export function Screen({ children, shapes = 5, salt = 0, nav = false, hub = false, task = false, bare = false, className = '' }) {
   const desk = useMedia(DESKTOP);
   const signedIn = typeof window !== 'undefined' && !!localStorage.getItem('token');
   const side = desk && signedIn && !bare;
@@ -65,10 +65,63 @@ export function Screen({ children, shapes = 5, salt = 0, nav = false, hub = fals
     <div className={`screen${side ? ' with-side' : ''}`}>
       <Shapes count={shapes} salt={salt} />
       {side && <Sidebar />}
-      <main className={`col ${nav || side ? '' : 'nonav'} ${hub ? 'hub' : ''} ${className}`}>{children}</main>
+      <main className={`col ${nav || side ? '' : 'nonav'} ${hub ? 'hub' : ''} ${task ? 'task-col' : ''} ${className}`}>{children}</main>
       {nav && !side && <FloatingNav />}
     </div>
   );
+}
+
+// Purchase screens: the form, plus a checkout that is a docked Pay button on phones/tablets
+// and a sticky order summary beside the form on desktop.
+export function TaskLayout({ children, aside }) {
+  return (
+    <div className="task">
+      <div className="task-main">{children}</div>
+      {aside && <aside className="task-side">{aside}</aside>}
+    </div>
+  );
+}
+
+export function Checkout({ rows = [], label, onClick, disabled, busy, accent = '#111', note, children }) {
+  const desk = useMedia(DESKTOP) && typeof window !== 'undefined' && !!localStorage.getItem('token');
+  const btn = (
+    <button type="button" className="btn block" onClick={onClick} disabled={disabled || busy} style={{ height: 60, borderRadius: 30, justifyContent: 'space-between', padding: '0 8px 0 26px' }}>
+      <span className="num">{busy ? 'Please wait…' : label}</span>
+      <span style={{ width: 44, height: 44, borderRadius: 22, background: accent, color: '#fff', display: 'flex', alignItems: 'center', justifyContent: 'center' }}><Icon name="send" size={20} stroke={2.4} /></span>
+    </button>
+  );
+  if (!desk) return (
+    <div className="dock" style={{ position: 'fixed', left: 0, right: 0, bottom: 'calc(24px + env(safe-area-inset-bottom))', zIndex: 10 }}>
+      <div style={{ maxWidth: 'var(--col)', margin: '0 auto', padding: '0 20px' }}>{btn}</div>
+    </div>
+  );
+  const shown = rows.filter((r) => r && r[1] != null && r[1] !== '');
+  return (
+    <section className="g g-strong checkout" aria-label="Summary">
+      <h2 className="h2" style={{ fontSize: 17 }}>Summary</h2>
+      {shown.length ? (
+        <dl style={{ marginTop: 10 }}>
+          {shown.map(([k, v, strong]) => (
+            <div key={k} style={{ display: 'flex', justifyContent: 'space-between', gap: 14, padding: '10px 0', borderBottom: '1px solid var(--line)' }}>
+              <dt style={{ fontSize: 14, fontWeight: 600 }}>{k}</dt>
+              <dd className="num" style={{ fontSize: strong ? 18 : 14, fontWeight: 800, textAlign: 'right', overflowWrap: 'anywhere' }}>{v}</dd>
+            </div>
+          ))}
+        </dl>
+      ) : <p className="sub" style={{ marginTop: 8, fontSize: 14 }}>Fill in the details and your summary shows up here.</p>}
+      {children}
+      <div style={{ marginTop: 16 }}>{btn}</div>
+      {note && <p style={{ marginTop: 10, fontSize: 13, fontWeight: 600, lineHeight: 1.4 }}>{note}</p>}
+    </section>
+  );
+}
+
+// Desktop sidebar for older screens that don't use <Screen> (JAMB CBT).
+export function AppFrame({ children }) {
+  const desk = useMedia(DESKTOP);
+  const signedIn = typeof window !== 'undefined' && !!localStorage.getItem('token');
+  if (!desk || !signedIn) return children;
+  return <div className="screen with-side frame"><Sidebar />{children}</div>;
 }
 
 function Sidebar() {

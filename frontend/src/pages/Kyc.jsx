@@ -163,8 +163,10 @@ export default function Kyc() {
   }
 
   return (
-    <Screen salt={261} shapes={4}>
+    <Screen task salt={261} shapes={4}>
       <TopBar title="ID check" />
+      <div className="kyc-grid">
+      <div className="kyc-main">
       <h1 className="h1" style={{ marginTop: 16 }}>Verify an ID</h1>
       <p className="sub" style={{ marginTop: 6 }}>Verify or find a NIN or BVN, with the holder’s permission.</p>
 
@@ -224,6 +226,8 @@ export default function Kyc() {
         <p style={{ marginTop: 10, fontSize: 12, fontWeight: 600, opacity: 0.65, textAlign: 'center' }}>You’re only charged if a match is found.</p>
       </form>
 
+      </div>
+      <div className="kyc-side">
       {past.length > 0 && (
         <section className="g" style={{ marginTop: 22, borderRadius: 26, padding: '16px 16px 6px' }}>
           <h2 style={{ fontSize: 17, fontWeight: 800 }}>Past checks</h2>
@@ -245,6 +249,8 @@ export default function Kyc() {
           </div>
         </section>
       )}
+      </div>
+      </div>
     </Screen>
   );
 }
