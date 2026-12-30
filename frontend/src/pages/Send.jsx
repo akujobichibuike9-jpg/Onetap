@@ -57,7 +57,7 @@ export default function Send() {
       <p role="alert" className="msg err" style={{ marginTop: 12 }}>{error}</p>
       <p className="num" style={{ fontSize: 13, fontWeight: 600 }}>Wallet balance {naira(user?.balance)}</p>
       {to && (
-        <div style={{ position: 'fixed', left: 0, right: 0, bottom: 'calc(24px + env(safe-area-inset-bottom))', zIndex: 10 }}>
+        <div className="dock" style={{ position: 'fixed', left: 0, right: 0, bottom: 'calc(24px + env(safe-area-inset-bottom))', zIndex: 10 }}>
           <div style={{ maxWidth: 'var(--col)', margin: '0 auto', padding: '0 20px' }}>
             <button type="button" className="btn block" disabled={!amt} onClick={go} style={{ height: 60, borderRadius: 30 }}><span className="num">{amt ? `Send ${naira(amt)}` : 'Send'}</span></button>
           </div>

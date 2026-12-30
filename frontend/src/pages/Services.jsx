@@ -13,16 +13,16 @@ export default function Services() {
   const look = useLook();
   let n = 0;
   return (
-    <Screen nav salt={11}>
+    <Screen nav hub salt={11}>
       <header style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', height: 44 }}>
-        <span style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 24, fontWeight: 800, letterSpacing: '-0.04em' }}><Logo size={32} />onetap</span>
-        <Link to="/chat" className="chip g tap"><Icon name="search" size={16} />Ask PAY ENGINE</Link>
+        <span className="hide-desk" style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 24, fontWeight: 800, letterSpacing: '-0.04em' }}><Logo size={32} />onetap</span>
+        <Link to="/chat" className="chip g tap" style={{ marginLeft: 'auto' }}><Icon name="search" size={16} />Ask PAY ENGINE</Link>
       </header>
       <h1 className="h1" style={{ marginTop: 16 }}>Services</h1>
       {GROUPS.map(([title, items]) => (
         <section key={title} style={{ marginTop: 20 }}>
           <h2 className="h2" style={{ fontSize: 13, marginBottom: 10 }}>{title}</h2>
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 10 }}>
+          <div className="svc-grid">
             {items.map(([label, to]) => {
               const i = n++; const k = KINDS[i % KINDS.length];
               return (

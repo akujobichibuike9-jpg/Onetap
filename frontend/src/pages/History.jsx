@@ -30,7 +30,9 @@ export default function History() {
   const groups = list.reduce((a, t) => { const k = dayLabel(t.created_at); (a[k] = a[k] || []).push(t); return a; }, {});
 
   return (
-    <Screen nav salt={71}>
+    <Screen nav hub salt={71}>
+      <div className="hist">
+      <div className="hist-side">
       <header style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', height: 44 }}>
         <h1 className="h1" style={{ fontSize: 28 }}>History</h1>
         <Link to="/statement" className="btn small ghost g" style={{ textDecoration: 'none' }}>Statement</Link>
@@ -39,10 +41,11 @@ export default function History() {
         <div><p style={{ fontSize: 13, fontWeight: 600 }}>In · {new Date().toLocaleString('en', { month: 'long' })}</p><p className="num" style={{ fontSize: 26, fontWeight: 800, letterSpacing: '-0.03em', marginTop: 4 }}>{naira(stats.inn)}</p></div>
         <div><p style={{ fontSize: 13, fontWeight: 600 }}>Out · {new Date().toLocaleString('en', { month: 'long' })}</p><p className="num" style={{ fontSize: 26, fontWeight: 800, letterSpacing: '-0.03em', marginTop: 4 }}>{naira(stats.out)}</p></div>
       </section>
-      <nav aria-label="Filter" style={{ display: 'flex', gap: 8, marginTop: 14, overflowX: 'auto', marginRight: -20, paddingBottom: 2 }}>
+      <nav aria-label="Filter" className="hist-filters" style={{ display: 'flex', gap: 8, marginTop: 14, overflowX: 'auto', marginRight: -20, paddingBottom: 2 }}>
         {FILTERS.map(([k, l]) => <button key={k} type="button" className={`chip g tap ${f === k ? 'on' : ''}`} aria-pressed={f === k} onClick={() => setF(k)}>{l}</button>)}
       </nav>
-
+      </div>
+      <div className="hist-list">
       {!txs && <div className="g" style={{ marginTop: 14, height: 300, borderRadius: 24, opacity: .7 }} aria-busy="true" />}
       {txs && error && <section className="g" style={{ marginTop: 14, borderRadius: 24, padding: 18 }}><p style={{ fontWeight: 700 }}>Couldn’t load your history.</p><button type="button" className="btn small" style={{ marginTop: 12 }} onClick={reload}>Try again</button></section>}
       {txs && !error && !list.length && (
@@ -65,13 +68,15 @@ export default function History() {
                     <span style={{ display: 'block', fontSize: 15, fontWeight: 700, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{txTitle(t)}</span>
                     <span style={{ display: 'block', fontSize: 12, fontWeight: 600, marginTop: 2, color: failed ? 'var(--bad)' : undefined }}>{failed ? 'Failed · refunded' : t.status === 'pending' ? 'Processing…' : new Date(t.created_at).toLocaleTimeString('en-NG', { hour: '2-digit', minute: '2-digit', hour12: false })}</span>
                   </span>
-                  <span className="num" style={{ fontSize: 15, fontWeight: 800, color: t.type === 'credit' ? 'var(--ok)' : undefined, textDecoration: failed ? 'line-through' : undefined }}>{t.type === 'credit' ? '+' : '−'}{naira(t.amount)}</span>
+                  <span className="num" style={{ fontSize: 15, fontWeight: 800, whiteSpace: 'nowrap', flex: 'none', color: t.type === 'credit' ? 'var(--ok)' : undefined, textDecoration: failed ? 'line-through' : undefined }}>{t.type === 'credit' ? '+' : '−'}{naira(t.amount)}</span>
                 </Link>
               );
             })}
           </div>
         </section>
       ))}
+      </div>
+      </div>
     </Screen>
   );
 }

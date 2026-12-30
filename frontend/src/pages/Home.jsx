@@ -1,7 +1,7 @@
 // Home, in three styles: Hello, Playground and Daily. "Surprise me" picks one per login.
 import { useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { Screen, Icon, Logo, naira } from '../components/ui';
+import { Screen, Icon, Logo, naira, useMedia, DESKTOP } from '../components/ui';
 import { useUser } from '../lib/user';
 import { useLook, ink, shapeStyle, rollLook } from '../lib/look';
 import { useTransactions, usePref, pref, firstName, txTitle, when } from '../lib/data';
@@ -9,6 +9,8 @@ import api from '../lib/api';
 
 const LINES = ['Wetin we dey buy today?', 'Your phone looks thirsty.', 'Data low? Not on our watch.', 'Light don go? We fit sort am.', 'One tap. That’s the whole thing.', 'Travelling soon? Grab an eSIM.'];
 const SERVICES = [['phone', 'Airtime', '/airtime'], ['wifi', 'Data', '/data'], ['bolt', 'Power', '/electricity'], ['tv', 'TV', '/cable']];
+// Shown on tablets and desktop, where there's room under the main tiles.
+const MORE = [['Exam PINs', 'WAEC, NECO, JAMB', '/education'], ['Betting', 'Fund your account', '/betting'], ['ID check', 'NIN and BVN lookups', '/kyc'], ['Statement', 'PDF or Word', '/statement']];
 const greeting = () => { const h = new Date().getHours(); return h < 12 ? 'Good morning' : h < 17 ? 'Good afternoon' : 'Good evening'; };
 
 function Header() {
@@ -17,9 +19,9 @@ function Header() {
   useEffect(() => { api.get('/support/unread').then((r) => setDot((r.data.count || 0) > 0)).catch(() => {}); }, []);
   const initials = (user?.name || 'O T').split(' ').map((s) => s[0]).slice(0, 2).join('').toUpperCase();
   return (
-    <header style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', height: 44 }}>
-      <button type="button" onClick={rollLook} aria-label="onetap: shuffle the look" style={{ display: 'flex', alignItems: 'center', gap: 8, border: 0, background: 'none', fontSize: 24, fontWeight: 800, letterSpacing: '-0.04em' }}><Logo size={32} />onetap</button>
-      <div style={{ display: 'flex', gap: 8 }}>
+    <header className="home-head" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', height: 44 }}>
+      <button type="button" className="hide-desk" onClick={rollLook} aria-label="onetap: shuffle the look" style={{ display: 'flex', alignItems: 'center', gap: 8, border: 0, background: 'none', fontSize: 24, fontWeight: 800, letterSpacing: '-0.04em' }}><Logo size={32} />onetap</button>
+      <div style={{ display: 'flex', gap: 8, marginLeft: 'auto' }}>
         <Link to="/notifications" className="g icon-btn tap" aria-label={dot ? 'Notifications, support replied' : 'Notifications'} style={{ position: 'relative' }}><Icon name="bell" size={20} />{dot && <span aria-hidden="true" style={{ position: 'absolute', top: 9, right: 10, width: 9, height: 9, borderRadius: '50%', background: '#E5243B', border: '2px solid #fff' }} />}</Link>
         <Link to="/profile" className="g icon-btn tap" aria-label="Profile" style={{ fontSize: 14, fontWeight: 700 }}>{initials}</Link>
       </div>
@@ -78,6 +80,24 @@ function Tiles({ h = 78 }) {
   );
 }
 
+function More() {
+  const look = useLook();
+  const kinds = ['circle', 'square', 'tri', 'half'];
+  return (
+    <section className="wide-only" aria-label="More services">
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', height: 36 }}><h2 className="h2">More for you</h2><Link to="/services" style={{ fontSize: 13, fontWeight: 700 }}>All services</Link></div>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 10 }}>
+        {MORE.map(([title, sub, to], i) => (
+          <Link key={to} to={to} className="g tap" style={{ borderRadius: 22, padding: '16px 18px', display: 'flex', alignItems: 'center', gap: 14 }}>
+            <span aria-hidden="true" style={{ ...shapeStyle(kinds[i], 34, look.c[i]), flex: 'none', height: kinds[i] === 'half' ? 20 : 34 }} />
+            <span style={{ minWidth: 0 }}><span style={{ display: 'block', fontSize: 15, fontWeight: 800 }}>{title}</span><span style={{ display: 'block', fontSize: 13, fontWeight: 600, marginTop: 2 }}>{sub}</span></span>
+          </Link>
+        ))}
+      </div>
+    </section>
+  );
+}
+
 function Recent({ txs, n = 2 }) {
   if (!txs) return <section className="g" style={{ borderRadius: 26, height: 72 }} aria-busy="true" />;
   if (!txs.length) return (
@@ -91,14 +111,14 @@ function Recent({ txs, n = 2 }) {
       {txs.slice(0, n).map((t) => (
         <Link key={t.id || t.reference} to={`/receipt/${t.reference || t.id}`} className="row" style={{ justifyContent: 'space-between' }}>
           <div style={{ minWidth: 0 }}><p style={{ fontSize: 15, fontWeight: 700, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{txTitle(t)}</p><p style={{ fontSize: 12, fontWeight: 500, marginTop: 2 }}>{when(t.created_at)}</p></div>
-          <p className="num" style={{ fontSize: 15, fontWeight: 800, color: t.type === 'credit' ? 'var(--ok)' : undefined }}>{t.type === 'credit' ? '+' : '−'}{naira(t.amount)}</p>
+          <p className="num" style={{ fontSize: 15, fontWeight: 800, whiteSpace: 'nowrap', flex: 'none', paddingLeft: 10, color: t.type === 'credit' ? 'var(--ok)' : undefined }}>{t.type === 'credit' ? '+' : '−'}{naira(t.amount)}</p>
         </Link>
       ))}
     </section>
   );
 }
 
-function Hello({ txs }) {
+function Hello({ txs, n }) {
   const { user } = useUser();
   const look = useLook();
   const line = useMemo(() => LINES[look.seed % LINES.length], [look.seed]);
@@ -108,14 +128,15 @@ function Hello({ txs }) {
         <h1 style={{ fontSize: 34, fontWeight: 800, letterSpacing: '-0.045em', lineHeight: 1.02 }}>{greeting()},<br />{firstName(user)}</h1>
         <p style={{ marginTop: 8, fontSize: 16, fontWeight: 600 }}>{line}</p>
       </div>
-      <Balance />
-      <Tiles />
-      <Recent txs={txs} />
+      <div className="home-grid">
+        <div className="home-main"><Balance /><Tiles /><More /></div>
+        <aside className="home-side"><Recent txs={txs} n={n} /></aside>
+      </div>
     </>
   );
 }
 
-function Play({ txs }) {
+function Play({ txs, n }) {
   const look = useLook();
   const nav = useNavigate();
   const [hit, setHit] = useState(-1);
@@ -126,7 +147,8 @@ function Play({ txs }) {
   const pos = [[2, 6], [52, 30], [3, 206], [50, 222]];
   const go = (i, to) => { setHit(i); setTimeout(() => nav(to), 280); };
   return (
-    <>
+    <div className="home-grid">
+      <div className="home-main">
       <Balance compact />
       <p style={{ fontSize: 15, fontWeight: 700, marginTop: 6 }}>What are we buying?</p>
       <div style={{ position: 'relative', height: 392 }}>
@@ -150,12 +172,13 @@ function Play({ txs }) {
         })}
         <Link to="/services" className="g tap" style={{ position: 'absolute', left: 'calc(50% - 36px)', top: 160, width: 72, height: 72, borderRadius: 36, display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 13, fontWeight: 800, zIndex: 2 }}>More</Link>
       </div>
-      <Recent txs={txs} n={1} />
-    </>
+      </div>
+      <aside className="home-side"><Recent txs={txs} n={Math.max(1, n - 1)} /></aside>
+    </div>
   );
 }
 
-function Daily({ txs }) {
+function Daily({ txs, n }) {
   const look = useLook();
   const today = new Date().toDateString();
   const [caught, setCaught] = usePref('drop_day', '');
@@ -175,7 +198,8 @@ function Daily({ txs }) {
     return Math.max(1, n);
   }, [today]);
   return (
-    <>
+    <div className="home-grid">
+      <div className="home-main">
       <Balance compact />
       <section className="g" style={{ borderRadius: 30, padding: '18px 20px 20px', height: 300, display: 'flex', flexDirection: 'column', position: 'relative', overflow: 'hidden' }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}><h2 className="h2">Today’s drop</h2><span style={{ fontSize: 13, fontWeight: 700, padding: '4px 10px', borderRadius: 12, background: '#111', color: '#fff' }}>{streak}-day streak</span></div>
@@ -187,9 +211,9 @@ function Daily({ txs }) {
         </div>
         {!opened && <p style={{ textAlign: 'center', fontSize: 14, fontWeight: 600 }}>Tap the ball to catch today’s drop</p>}
       </section>
-      <Tiles h={70} />
-      <Recent txs={txs} n={1} />
-    </>
+      </div>
+      <aside className="home-side"><Tiles h={70} /><Recent txs={txs} n={Math.max(1, n - 1)} /></aside>
+    </div>
   );
 }
 
@@ -199,11 +223,13 @@ export default function Home() {
   const { txs } = useTransactions();
   const pick = style === 'surprise' ? ['hello', 'play', 'daily'][look.seed % 3] : style;
   const View = pick === 'play' ? Play : pick === 'daily' ? Daily : Hello;
+  const desk = useMedia(DESKTOP);
+  const tablet = useMedia('(min-width: 600px)');
   return (
-    <Screen nav salt={pick.length} shapes={pick === 'play' ? 2 : 5}>
+    <Screen nav hub salt={pick.length} shapes={pick === 'play' ? 2 : 5}>
       <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
         <Header />
-        <View txs={txs} />
+        <View txs={txs} n={desk ? 7 : tablet ? 4 : 2} />
       </div>
     </Screen>
   );

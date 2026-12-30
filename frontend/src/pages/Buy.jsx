@@ -135,7 +135,7 @@ export default function Buy() {
       <p role="alert" className="msg err" style={{ marginTop: 12 }}>{error}</p>
       <p style={{ fontSize: 13, fontWeight: 600 }}>Wallet balance <span className="num">{naira(balance)}</span></p>
 
-      <div style={{ position: 'fixed', left: 0, right: 0, bottom: 'calc(24px + env(safe-area-inset-bottom))', zIndex: 10 }}>
+      <div className="dock" style={{ position: 'fixed', left: 0, right: 0, bottom: 'calc(24px + env(safe-area-inset-bottom))', zIndex: 10 }}>
         <div style={{ maxWidth: 'var(--col)', margin: '0 auto', padding: '0 20px' }}>
           <button type="button" className="btn block" onClick={pay} disabled={!price} style={{ height: 60, borderRadius: 30, justifyContent: 'space-between', padding: '0 8px 0 26px' }}>
             <span className="num">{price ? `Pay ${naira(price)}` : 'Pay'}</span>

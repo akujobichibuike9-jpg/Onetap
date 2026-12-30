@@ -11,7 +11,7 @@ export default function Maintenance() {
     setMsg('Still tidying up. Try again in a few minutes.');
   };
   return (
-    <Screen salt={221}>
+    <Screen bare salt={221}>
       <div style={{ minHeight: '80dvh', display: 'flex', flexDirection: 'column', justifyContent: 'center' }}>
         <Logo size={48} />
         <div aria-hidden="true" style={{ display: 'flex', gap: 10, marginTop: 28 }}>{['square', 'tri', 'circle'].map((k, i) => <span key={k} className="pop" style={{ ...shapeStyle(k, 52, look.c[i]), animationDelay: `${i * 0.1}s` }} />)}</div>

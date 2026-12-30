@@ -30,7 +30,7 @@ export default function PaymentCallback() {
 
   const [title, sub] = COPY[status];
   return (
-    <Screen salt={251}>
+    <Screen bare salt={251}>
       <div style={{ minHeight: '80dvh', display: 'flex', flexDirection: 'column', justifyContent: 'center' }}>
         <div aria-hidden="true" style={{ display: 'flex', gap: 10 }}>
           {['circle', 'square', 'tri'].map((k, i) => <span key={k} style={{ ...shapeStyle(k, 48, look.c[i]), animation: status === 'verifying' ? `bob .5s ease-in-out ${i * 0.12}s infinite alternate` : undefined }} />)}

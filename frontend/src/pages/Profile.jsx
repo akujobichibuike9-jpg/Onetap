@@ -45,7 +45,7 @@ export default function Profile() {
   };
 
   return (
-    <Screen nav salt={81}>
+    <Screen nav hub salt={81}>
       <section style={{ display: 'flex', alignItems: 'center', gap: 16, marginTop: 6 }}>
         <span aria-hidden="true" style={{ width: 72, height: 72, borderRadius: '58% 42% 55% 45% / 46% 56% 44% 54%', background: look.c[0], color: ink(look.c[0]), display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 24, fontWeight: 800 }}>{initials}</span>
         <div style={{ minWidth: 0 }}>
@@ -54,31 +54,41 @@ export default function Profile() {
         </div>
       </section>
 
+      <div className="pf-grid">
+      <div>
       <h2 style={{ fontSize: 13, fontWeight: 700, margin: '22px 0 8px' }}>Your look</h2>
       <section className="g" style={{ borderRadius: 24, padding: '0 16px' }}>
         <Row to="/home-style" title="Home style" sub={{ hello: 'Hello', play: 'Playground', daily: 'Daily', surprise: 'Surprise me' }[style]} />
         <Row title="New colours every login" sub="Fresh palette and shapes each time" right={<Switch on={fresh} onChange={setFresh} label="New colours every login" />} />
       </section>
 
-      <h2 style={{ fontSize: 13, fontWeight: 700, margin: '18px 0 8px' }}>Security</h2>
+      </div>
+      <div>
+      <h2 style={{ fontSize: 13, fontWeight: 700, margin: '22px 0 8px' }}>Security</h2>
       <section className="g" style={{ borderRadius: 24, padding: '0 16px' }}>
         <Row title="Hide balance on open" sub="Tap the eye to show it" right={<Switch on={hide} onChange={setHide} label="Hide balance on open" />} />
         <Row to="/forgot" title="Change password" sub="We’ll email you a code" />
         <Row to="/kyc" title="Verify your identity" sub="Raises your limits" />
       </section>
 
-      <h2 style={{ fontSize: 13, fontWeight: 700, margin: '18px 0 8px' }}>Documents</h2>
+      </div>
+      <div>
+      <h2 style={{ fontSize: 13, fontWeight: 700, margin: '22px 0 8px' }}>Documents</h2>
       <section className="g" style={{ borderRadius: 24, padding: '0 16px' }}>
         <Row to="/statement" title="Statement of account" sub="30 days, 90 days, a year or any dates · PDF" />
       </section>
 
-      <h2 style={{ fontSize: 13, fontWeight: 700, margin: '18px 0 8px' }}>Help</h2>
+      </div>
+      <div>
+      <h2 style={{ fontSize: 13, fontWeight: 700, margin: '22px 0 8px' }}>Help</h2>
       <section className="g" style={{ borderRadius: 24, padding: '0 16px' }}>
         <Row to="/help" title="Chat with support" sub="A real person replies" />
         <Row href="mailto:support@onetapng.com" title="Email us" sub="support@onetapng.com" />
         <Row to="/privacy" title="Privacy policy" />
         <Row onClick={logout} title="Log out" right={<span />} />
       </section>
+      </div>
+      </div>
 
       {!del ? (
         <button type="button" onClick={() => setDel(true)} style={{ display: 'block', margin: '20px auto 0', border: 0, background: 'none', fontSize: 14, fontWeight: 700, color: 'var(--bad)' }}>Delete my account</button>

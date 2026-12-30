@@ -32,7 +32,7 @@ export default function StaffVerify() {
   }[state] || [];
 
   return (
-    <Screen salt={421}>
+    <Screen bare salt={421}>
       <header style={{ display: 'flex', alignItems: 'center', gap: 8, height: 44, fontSize: 22, fontWeight: 800, letterSpacing: '-0.04em' }}><Logo size={30} />onetap</header>
       <h1 className="h1" style={{ marginTop: 18 }}>Verify staff</h1>
       <p className="sub" style={{ marginTop: 6 }}>Scan the QR on their badge, or type the staff ID.</p>

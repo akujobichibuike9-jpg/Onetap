@@ -77,7 +77,7 @@ export default function Cable() {
         })}
       </div>
       <p role="alert" className="msg err" style={{ marginTop: 12 }}>{error}</p>
-      <div style={{ position: 'fixed', left: 0, right: 0, bottom: 'calc(24px + env(safe-area-inset-bottom))', zIndex: 10 }}>
+      <div className="dock" style={{ position: 'fixed', left: 0, right: 0, bottom: 'calc(24px + env(safe-area-inset-bottom))', zIndex: 10 }}>
         <div style={{ maxWidth: 'var(--col)', margin: '0 auto', padding: '0 20px' }}>
           <button type="button" className="btn block" disabled={!verified || !plan} onClick={go} style={{ height: 60, borderRadius: 30 }}><span className="num">{plan ? `Pay ${naira(plan.price)}` : 'Pay'}</span></button>
         </div>

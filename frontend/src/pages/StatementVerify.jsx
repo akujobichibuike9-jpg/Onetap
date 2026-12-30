@@ -28,7 +28,7 @@ export default function StatementVerify() {
     : ['#B3261E', 'Not a OneTap statement', 'We have no statement with this number. The copy you were given may have been altered or made up.'];
 
   return (
-    <Screen salt={433}>
+    <Screen bare salt={433}>
       <header style={{ display: 'flex', alignItems: 'center', gap: 8, height: 44, fontSize: 22, fontWeight: 800, letterSpacing: '-0.04em' }}><Logo size={30} />onetap</header>
       <h1 className="h1" style={{ marginTop: 18 }}>Verify a statement</h1>
       <p className="sub" style={{ marginTop: 6 }}>Scan the QR code on the statement, or type its number.</p>

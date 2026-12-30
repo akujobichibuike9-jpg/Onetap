@@ -83,7 +83,7 @@ export default function Power() {
         {markup > 0 && Number(amount) > 0 && <p className="num" style={{ marginTop: 10, fontSize: 13, fontWeight: 600 }}>You pay {naira(pay)} including fees</p>}
       </section>
       <p role="alert" className="msg err" style={{ marginTop: 12 }}>{error}</p>
-      <div style={{ position: 'fixed', left: 0, right: 0, bottom: 'calc(24px + env(safe-area-inset-bottom))', zIndex: 10 }}>
+      <div className="dock" style={{ position: 'fixed', left: 0, right: 0, bottom: 'calc(24px + env(safe-area-inset-bottom))', zIndex: 10 }}>
         <div style={{ maxWidth: 'var(--col)', margin: '0 auto', padding: '0 20px' }}>
           <button type="button" className="btn block" disabled={!verified || !amount} onClick={go} style={{ height: 60, borderRadius: 30 }}><span className="num">{pay ? `Pay ${naira(pay)}` : 'Pay'}</span></button>
         </div>

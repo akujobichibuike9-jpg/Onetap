@@ -89,7 +89,7 @@ export default function Chat() {
         )}
         <div ref={end} />
       </div>
-      <form onSubmit={(e) => { e.preventDefault(); send(); }} style={{ position: 'fixed', left: 0, right: 0, bottom: 'calc(20px + env(safe-area-inset-bottom))', zIndex: 10 }}>
+      <form onSubmit={(e) => { e.preventDefault(); send(); }} className="dock" style={{ position: 'fixed', left: 0, right: 0, bottom: 'calc(20px + env(safe-area-inset-bottom))', zIndex: 10 }}>
         <div style={{ maxWidth: 'var(--col)', margin: '0 auto', padding: '0 16px' }}>
           <span className="fld g" style={{ borderRadius: 30, height: 60 }}>
             <input placeholder="Buy 2GB MTN for Mum…" value={inp} onChange={(e) => setInp(e.target.value)} aria-label="Message PAY ENGINE" />

@@ -1,8 +1,10 @@
 import { useEffect, useState } from 'react';
 // Shared building blocks for every OneTap screen.
-import { useNavigate, useLocation, NavLink } from 'react-router-dom';
+import { useNavigate, useLocation, NavLink, Link } from 'react-router-dom';
 import api from '../lib/api';
 import { useLook, useShapes, shapeStyle } from '../lib/look';
+import { useUser } from '../lib/user';
+import { usePref } from '../lib/data';
 
 export const TOP = 'M64 8L24 56H52Z', BOT = 'M48 44H76L36 92Z';
 
@@ -37,13 +39,73 @@ export function Shapes({ count = 5, salt = 0 }) {
 }
 
 /** A full screen: look background + shapes + centred column. */
-export function Screen({ children, shapes = 5, salt = 0, nav = false, className = '' }) {
+// Matches a CSS media query and follows it as the window changes (resizing, unfolding a foldable, rotating a tablet).
+export function useMedia(query) {
+  const get = () => typeof window !== 'undefined' && !!window.matchMedia?.(query).matches;
+  const [on, setOn] = useState(get);
+  useEffect(() => {
+    const m = window.matchMedia?.(query);
+    if (!m) return undefined;
+    const f = () => setOn(m.matches);
+    f(); m.addEventListener?.('change', f);
+    return () => m.removeEventListener?.('change', f);
+  }, [query]);
+  return on;
+}
+export const DESKTOP = '(min-width: 1024px)';
+
+// Every signed-in screen. Phones and tablets get the floating bottom bar (nav screens only);
+// desktop gets a sidebar on every screen. `hub` = a top-level page that may use the full desktop width;
+// `bare` = public pages with no app navigation.
+export function Screen({ children, shapes = 5, salt = 0, nav = false, hub = false, bare = false, className = '' }) {
+  const desk = useMedia(DESKTOP);
+  const signedIn = typeof window !== 'undefined' && !!localStorage.getItem('token');
+  const side = desk && signedIn && !bare;
   return (
-    <div className="screen">
+    <div className={`screen${side ? ' with-side' : ''}`}>
       <Shapes count={shapes} salt={salt} />
-      <main className={`col ${nav ? '' : 'nonav'} ${className}`}>{children}</main>
-      {nav && <FloatingNav />}
+      {side && <Sidebar />}
+      <main className={`col ${nav || side ? '' : 'nonav'} ${hub ? 'hub' : ''} ${className}`}>{children}</main>
+      {nav && !side && <FloatingNav />}
     </div>
+  );
+}
+
+function Sidebar() {
+  const { user } = useUser() || {};
+  const unread = useSupportUnread(true);
+  const [hidden] = usePref('hide_balance', false);
+  const amount = Number(user?.balance || 0);
+  return (
+    <aside className="side g" aria-label="Main">
+      <Link to="/home" className="side-brand" aria-label="OneTap home"><Logo size={34} />onetap</Link>
+      <nav className="side-nav">
+        {APP_ITEMS.map(([to, icon, label]) => (
+          <NavLink key={to} to={to} end={to === '/home'} className={({ isActive }) => `side-link tap${isActive ? ' on' : ''}`}>
+            {({ isActive }) => (
+              <>
+                <Icon name={icon} size={22} stroke={isActive ? 2.4 : 1.9} />
+                <span>{label}</span>
+                {to === '/help' && unread > 0 && <span className="side-badge" aria-label={`${unread} new`}>{unread > 99 ? '99+' : unread}</span>}
+              </>
+            )}
+          </NavLink>
+        ))}
+      </nav>
+      <Link to="/chat" className="side-ask tap">
+        <svg viewBox="0 0 100 100" width={22} height={22} aria-hidden="true"><path d={`${TOP} ${BOT}`} fill="#fff" /></svg>
+        Ask PAY ENGINE
+      </Link>
+      <div style={{ flex: 1 }} />
+      <section className="side-wallet" aria-label="Wallet">
+        <p style={{ fontSize: 13, fontWeight: 600 }}>Wallet</p>
+        <p className="num" style={{ fontSize: 26, fontWeight: 800, letterSpacing: '-0.04em', marginTop: 2 }}>{hidden ? '₦ • • • •' : naira(Math.floor(amount))}</p>
+        <div style={{ display: 'flex', gap: 8, marginTop: 12 }}>
+          <Link to="/fund-wallet" className="btn small tap" style={{ flex: 1, height: 44, whiteSpace: 'nowrap', padding: '0 12px' }}>Add money</Link>
+          <Link to="/send" className="g icon-btn tap" aria-label="Send money" style={{ width: 44, height: 44, flex: 'none' }}><Icon name="send" size={18} stroke={2.2} /></Link>
+        </div>
+      </section>
+    </aside>
   );
 }
 
@@ -159,7 +221,7 @@ export function FloatingNav({ items: given, tuckIcon = 'home', action, end = fal
   const act = action || { label: 'Ask PAY ENGINE', onClick: () => nav('/chat') };
   const ease = 'cubic-bezier(.2,.9,.2,1)';
   return (
-    <nav aria-label="Main" style={{ position: 'fixed', left: 0, right: 0, bottom: 'calc(20px + env(safe-area-inset-bottom))', zIndex: 20, pointerEvents: 'none' }}>
+    <nav aria-label="Main" className="floatnav" style={{ position: 'fixed', left: 0, right: 0, bottom: 'calc(20px + env(safe-area-inset-bottom))', zIndex: 20, pointerEvents: 'none' }}>
       <div style={{ maxWidth: 'var(--nav-col, var(--col))', margin: '0 auto', padding: '0 16px', display: 'flex', justifyContent: 'space-between', gap: 10 }}>
         <div className="g" style={{ pointerEvents: 'auto', position: 'relative', overflow: 'hidden', height: 64, borderRadius: 32, width: tucked ? 64 : 'min(calc(100% - 74px), 520px)', transition: `width .42s ${ease}`, padding: tucked ? 0 : 6 }}>
           <div aria-hidden={tucked} style={{ display: 'grid', gridTemplateColumns: `repeat(${items.length}, minmax(0, 1fr))`, height: '100%', width: '100%', opacity: tucked ? 0 : 1, transform: tucked ? 'translateX(-24px) scale(.9)' : 'none', transition: `opacity .25s, transform .42s ${ease}`, visibility: tucked ? 'hidden' : 'visible' }}>
